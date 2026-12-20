@@ -4,12 +4,12 @@ import datetime
 import traceback
 import dns.name
 import dns.reversename
-from distutils.version import StrictVersion
 from flask import Blueprint, render_template, make_response, url_for, current_app, request, redirect, abort, jsonify, g, session
 from flask_login import login_required, current_user, login_manager
 
 from ..lib.utils import pretty_domain_name
 from ..lib.utils import pretty_json
+from ..lib.utils import to_idna
 from ..decorators import can_create_domain, operator_role_required, can_access_domain, can_configure_dnssec, can_remove_domain
 from ..models.user import User, Anonymous
 from ..models.account import Account
@@ -24,19 +24,24 @@ from ..models.domain_setting import DomainSetting
 from ..models.base import db
 from ..models.domain_user import DomainUser
 from ..models.account_user import AccountUser
-from .admin import extract_changelogs_from_a_history_entry
+from .admin import extract_changelogs_from_history
 from ..decorators import history_access_required
 domain_bp = Blueprint('domain',
                       __name__,
                       template_folder='templates',
                       url_prefix='/domain')
 
-
 @domain_bp.before_request
 def before_request():
     # Check if user is anonymous
     g.user = current_user
     login_manager.anonymous_user = Anonymous
+
+    # Manage session timeout
+    session.permanent = True
+    current_app.permanent_session_lifetime = datetime.timedelta(
+        minutes=int(Setting().get('session_timeout')))
+    session.modified = True
 
     # Check site is in maintenance mode
     maintenance = Setting().get('maintenance')
@@ -45,17 +50,13 @@ def before_request():
     ]:
         return render_template('maintenance.html')
 
-    # Manage session timeout
-    session.permanent = True
-    current_app.permanent_session_lifetime = datetime.timedelta(
-        minutes=int(Setting().get('session_timeout')))
-    session.modified = True
-
 
 @domain_bp.route('/<path:domain_name>', methods=['GET'])
 @login_required
 @can_access_domain
 def domain(domain_name):
+    import urllib.parse
+
     # Validate the domain existing in the local DB
     domain = Domain.query.filter(Domain.name == domain_name).first()
     if not domain:
@@ -63,18 +64,18 @@ def domain(domain_name):
 
     # Query domain's rrsets from PowerDNS API
     rrsets = Record().get_rrsets(domain.name)
-    current_app.logger.debug("Fetched rrests: \n{}".format(pretty_json(rrsets)))
+    current_app.logger.debug("Fetched rrsets: \n{}".format(pretty_json(rrsets)))
 
     # API server might be down, misconfigured
-    if not rrsets and domain.type != 'Slave':
+    if not rrsets and str(domain.type).lower() != 'slave':
         abort(500)
 
     quick_edit = Setting().get('record_quick_edit')
     records_allow_to_edit = Setting().get_records_allow_to_edit()
     forward_records_allow_to_edit = Setting(
-    ).get_forward_records_allow_to_edit()
+    ).get_supported_record_types(Setting().ZONE_TYPE_FORWARD)
     reverse_records_allow_to_edit = Setting(
-    ).get_reverse_records_allow_to_edit()
+    ).get_supported_record_types(Setting().ZONE_TYPE_REVERSE)
     ttl_options = Setting().get_ttl_options()
     records = []
 
@@ -88,44 +89,45 @@ def domain(domain_name):
     # TODO:
     #   - Find a way to make it consistent, or
     #   - Only allow one comment for that case
-    if StrictVersion(Setting().get('pdns_version')) >= StrictVersion('4.0.0'):
-        for r in rrsets:
-            if r['type'] in records_allow_to_edit:
-                r_name = r['name'].rstrip('.')
+    pretty_v6 = Setting().get('pretty_ipv6_ptr')
+    for r in rrsets:
+        if r['type'] in records_allow_to_edit:
+            r_name = r['name'].rstrip('.')
 
-                # If it is reverse zone and pretty_ipv6_ptr setting
-                # is enabled, we reformat the name for ipv6 records.
-                if Setting().get('pretty_ipv6_ptr') and r[
-                        'type'] == 'PTR' and 'ip6.arpa' in r_name and '*' not in r_name:
-                    r_name = dns.reversename.to_address(
-                        dns.name.from_text(r_name))
+            # If it is reverse zone and pretty_ipv6_ptr setting
+            # is enabled, we reformat the name for ipv6 records.
+            if pretty_v6 and r['type'] == 'PTR' and 'ip6.arpa' in r_name and '*' not in r_name:
+                r_name = dns.reversename.to_address(
+                    dns.name.from_text(r_name))
 
-                # Create the list of records in format that
-                # PDA jinja2 template can understand.
-                index = 0
-                for record in r['records']:
-                    if (len(r['comments'])>index):
-                        c=r['comments'][index]['content']
-                    else:
-                        c=''
-                    record_entry = RecordEntry(
-                        name=r_name,
-                        type=r['type'],
-                        status='Disabled' if record['disabled'] else 'Active',
-                        ttl=r['ttl'],
-                        data=record['content'],
-                        comment=c,
-                        is_allowed_edit=True)
-                    index += 1
-                    records.append(record_entry)
-    else:
-        # Unsupported version
-        abort(500)
+            # Create the list of records in format that
+            # PDA jinja2 template can understand.
+            index = 0
+            for record in r['records']:
+                if (len(r['comments'])>index):
+                    c=r['comments'][index]['content']
+                else:
+                    c=''
+                record_entry = RecordEntry(
+                    name=r_name,
+                    type=r['type'],
+                    status='Disabled' if record['disabled'] else 'Active',
+                    ttl=r['ttl'],
+                    data=record['content'],
+                    comment=c,
+                    is_allowed_edit=True)
+                index += 1
+                records.append(record_entry)
 
     if not re.search(r'ip6\.arpa|in-addr\.arpa$', domain_name):
         editable_records = forward_records_allow_to_edit
     else:
         editable_records = reverse_records_allow_to_edit
+
+    # catalog zone
+    catalog_members = None
+    if domain.type == 'Producer':
+        catalog_members = Domain.query.filter(Domain.catalog == domain.name).all()
 
     return render_template('domain.html',
                            domain=domain,
@@ -133,7 +135,10 @@ def domain(domain_name):
                            editable_records=editable_records,
                            quick_edit=quick_edit,
                            ttl_options=ttl_options,
-                           current_user=current_user)
+                           current_user=current_user,
+                           catalog_members=catalog_members,
+                           domain_name_safe=urllib.parse.quote_plus(domain_name),
+                           allow_user_view_history=Setting().get('allow_user_view_history'))
 
 
 @domain_bp.route('/remove', methods=['GET', 'POST'])
@@ -177,7 +182,7 @@ def remove():
         if result['status'] == 'error':
             abort(500)
 
-        history = History(msg='Delete domain {0}'.format(
+        history = History(msg='Delete zone {0}'.format(
             pretty_domain_name(domain_name)),
                           created_by=current_user.username)
         history.add()
@@ -200,17 +205,6 @@ def changelog(domain_name):
     if not domain:
         abort(404)
 
-    # Query domain's rrsets from PowerDNS API
-    rrsets = Record().get_rrsets(domain.name)
-    current_app.logger.debug("Fetched rrests: \n{}".format(pretty_json(rrsets)))
-
-    # API server might be down, misconfigured
-    if not rrsets and domain.type != 'Slave':
-        abort(500)
-
-    records_allow_to_edit = Setting().get_records_allow_to_edit()
-    records = []
-
     # get all changelogs for this domain, in descening order
     if current_user.role.name in [ 'Administrator', 'Operator' ]:
         histories = History.query.filter(History.domain_id == domain.id).order_by(History.created_on.desc()).all()
@@ -229,55 +223,19 @@ def changelog(domain_name):
                                 DomainUser.user_id == current_user.id,
                                 AccountUser.user_id == current_user.id
                         ),
-                        History.domain_id == domain.id
+                        History.domain_id == domain.id,
+                        History.detail.isnot(None)
                 )
             ).all()
 
-    if StrictVersion(Setting().get('pdns_version')) >= StrictVersion('4.0.0'):
-        for r in rrsets:
-            if r['type'] in records_allow_to_edit:
-                r_name = r['name'].rstrip('.')
+    changes_set = extract_changelogs_from_history(histories)
 
-                # If it is reverse zone and pretty_ipv6_ptr setting
-                # is enabled, we reformat the name for ipv6 records.
-                if Setting().get('pretty_ipv6_ptr') and r[
-                        'type'] == 'PTR' and 'ip6.arpa' in r_name and '*' not in r_name:
-                    r_name = dns.reversename.to_address(
-                        dns.name.from_text(r_name))
-
-                # Create the list of records in format that
-                # PDA jinja2 template can understand.
-                index = 0
-                for record in r['records']:
-                    if (len(r['comments'])>index):
-                        c=r['comments'][index]['content']
-                    else:
-                        c=''
-                    record_entry = RecordEntry(
-                        name=r_name,
-                        type=r['type'],
-                        status='Disabled' if record['disabled'] else 'Active',
-                        ttl=r['ttl'],
-                        data=record['content'],
-                        comment=c,
-                        is_allowed_edit=True)
-                    index += 1
-                    records.append(record_entry)
-    else:
-        # Unsupported version
-        abort(500)
-
-    changes_set = dict()
-    for i in range(len(histories)):
-        extract_changelogs_from_a_history_entry(changes_set, histories[i], i)
-        if i in changes_set and len(changes_set[i]) == 0: # if empty, then remove the key
-            changes_set.pop(i)
     return render_template('domain_changelog.html', domain=domain, allHistoryChanges=changes_set)
 
 """
 Returns a changelog for a specific pair of (record_name, record_type)
 """
-@domain_bp.route('/<path:domain_name>/changelog/<path:record_name>-<path:record_type>', methods=['GET'])
+@domain_bp.route('/<path:domain_name>/changelog/<path:record_name>/<string:record_type>', methods=['GET'])
 @login_required
 @can_access_domain
 @history_access_required
@@ -288,17 +246,18 @@ def record_changelog(domain_name, record_name, record_type):
     domain = Domain.query.filter(Domain.name == domain_name).first()
     if not domain:
         abort(404)
-    # Query domain's rrsets from PowerDNS API
-    rrsets = Record().get_rrsets(domain.name)
-    current_app.logger.debug("Fetched rrests: \n{}".format(pretty_json(rrsets)))
-
-    # API server might be down, misconfigured
-    if not rrsets and domain.type != 'Slave':
-        abort(500)
 
     # get all changelogs for this domain, in descening order
     if current_user.role.name in [ 'Administrator', 'Operator' ]:
-        histories = History.query.filter(History.domain_id == domain.id).order_by(History.created_on.desc()).all()
+        histories = History.query \
+            .filter(
+                db.and_(
+                        History.domain_id == domain.id,
+                        History.detail.like("%{}%".format(record_name))
+                )
+            ) \
+            .order_by(History.created_on.desc()) \
+            .all()
     else:
         # if the user isn't an administrator or operator, 
         # allow_user_view_history must be enabled to get here,
@@ -308,42 +267,22 @@ def record_changelog(domain_name, record_name, record_type):
             .outerjoin(DomainUser, Domain.id == DomainUser.domain_id) \
             .outerjoin(Account, Domain.account_id == Account.id) \
             .outerjoin(AccountUser, Account.id == AccountUser.account_id) \
-            .order_by(History.created_on.desc()) \
             .filter(
                 db.and_(db.or_(
                                 DomainUser.user_id == current_user.id,
                                 AccountUser.user_id == current_user.id
                         ), 
-                        History.domain_id == domain.id
+                        History.domain_id == domain.id,
+                        History.detail.like("%{}%".format(record_name))
                 )
-            ).all()
+            ) \
+            .order_by(History.created_on.desc()) \
+            .all()
 
-    changes_set_of_record = dict()
-    for i in range(len(histories)):
-        extract_changelogs_from_a_history_entry(changes_set_of_record, histories[i], i, record_name, record_type)
-        if i in changes_set_of_record and len(changes_set_of_record[i]) == 0: # if empty, then remove the key
-            changes_set_of_record.pop(i)
+    changes_set = extract_changelogs_from_history(histories, record_name, record_type)
 
-    indexes_to_pop = []
-    for change_num in changes_set_of_record:
-        changes_i = changes_set_of_record[change_num]
-        for hre in changes_i: # for each history record entry in changes_i
-            if  'type' in hre.add_rrest and hre.add_rrest['name'] == record_name and hre.add_rrest['type'] == record_type:
-                continue
-            elif 'type' in hre.del_rrest and hre.del_rrest['name'] == record_name and hre.del_rrest['type'] == record_type:
-                continue
-            else:
-                changes_set_of_record[change_num].remove(hre)
-        if change_num in changes_set_of_record and len(changes_set_of_record[change_num]) == 0: # if empty, then remove the key
-            indexes_to_pop.append(change_num)
-    
-    for i in indexes_to_pop:
-        changes_set_of_record.pop(i)
-
-    return render_template('domain_changelog.html', domain=domain, allHistoryChanges=changes_set_of_record, 
+    return render_template('domain_changelog.html', domain=domain, allHistoryChanges=changes_set,
                             record_name = record_name, record_type = record_type)
-
-
 
 @domain_bp.route('/add', methods=['GET', 'POST'])
 @login_required
@@ -357,11 +296,15 @@ def add():
             domain_template = request.form.getlist('domain_template')[0]
             soa_edit_api = request.form.getlist('radio_type_soa_edit_api')[0]
             account_id = request.form.getlist('accountid')[0]
+            catalog_name = request.form.get('catalog_name') or None
 
             if ' ' in domain_name or not domain_name or not domain_type:
                 return render_template(
                     'errors/400.html',
-                    msg="Please enter a valid domain name"), 400
+                    msg="Please enter a valid zone name"), 400
+
+            if domain_name.endswith('.'):
+                domain_name = domain_name[:-1]
 
             # If User creates the domain, check some additional stuff
             if current_user.role.name not in ['Administrator', 'Operator']:
@@ -379,13 +322,13 @@ def add():
 
             # Encode domain name into punycode (IDN)
             try:
-                domain_name = domain_name.encode('idna').decode()
+                domain_name = to_idna(domain_name, 'encode')
             except:
-                current_app.logger.error("Cannot encode the domain name {}".format(domain_name))
+                current_app.logger.error("Cannot encode the zone name {}".format(domain_name))
                 current_app.logger.debug(traceback.format_exc())
                 return render_template(
                     'errors/400.html',
-                    msg="Please enter a valid domain name"), 400
+                    msg="Please enter a valid zone name"), 400
 
             if domain_type == 'slave':
                 if request.form.getlist('domain_master_address'):
@@ -400,14 +343,47 @@ def add():
             account_name = Account().get_name_by_id(account_id)
 
             d = Domain()
+
+            ### Test if a record same as the domain already exists in an upper level domain
+            if Setting().get('deny_domain_override'):
+
+                upper_domain = None
+                domain_override = False
+                domain_override_toggle = False
+
+                if current_user.role.name in ['Administrator', 'Operator']:
+                    domain_override = request.form.get('domain_override')
+                    domain_override_toggle = True
+
+
+                # If overriding box is not selected.
+                # False = Do not allow ovrriding, perform checks
+                # True = Allow overriding, do not perform checks
+                if not domain_override:
+                    upper_domain = d.is_overriding(domain_name)
+
+                if upper_domain:
+                    if current_user.role.name in ['Administrator', 'Operator']:
+                        accounts = Account.query.order_by(Account.name).all()
+                    else:
+                        accounts = current_user.get_accounts()
+                    
+                    msg = 'Zone already exists as a record under zone: {}'.format(upper_domain)
+                    
+                    return render_template('domain_add.html', 
+                                            domain_override_message=msg,
+                                            accounts=accounts,
+                                            domain_override_toggle=domain_override_toggle)
+           
             result = d.add(domain_name=domain_name,
                            domain_type=domain_type,
                            soa_edit_api=soa_edit_api,
                            domain_master_ips=domain_master_ips,
-                           account_name=account_name)
+                           account_name=account_name,
+                           catalog_name=catalog_name)
             if result['status'] == 'ok':
                 domain_id = Domain().get_id_by_name(domain_name)
-                history = History(msg='Add domain {0}'.format(
+                history = History(msg='Add zone {0}'.format(
                     pretty_domain_name(domain_name)),
                                   detail = json.dumps({
                                       'domain_type': domain_type,
@@ -450,9 +426,9 @@ def add():
                                     domain_name,
                                     'template':
                                     template.name,
-                                    'add_rrests':
+                                    'add_rrsets':
                                     result['data'][0]['rrsets'],
-                                    'del_rrests':
+                                    'del_rrsets':
                                     result['data'][1]['rrsets']
                                 }),
                             created_by=current_user.username,
@@ -471,20 +447,26 @@ def add():
                 return render_template('errors/400.html',
                                        msg=result['msg']), 400
         except Exception as e:
-            current_app.logger.error('Cannot add domain. Error: {0}'.format(e))
+            current_app.logger.error('Cannot add zone. Error: {0}'.format(e))
             current_app.logger.debug(traceback.format_exc())
             abort(500)
 
     # Get
     else:
+        domain_override_toggle = False
+        catalog_zones = []
         # Admins and Operators can set to any account
         if current_user.role.name in ['Administrator', 'Operator']:
             accounts = Account.query.order_by(Account.name).all()
+            catalog_zones = Domain.query.filter(Domain.type == 'Producer').all()
+            domain_override_toggle = True
         else:
             accounts = current_user.get_accounts()
         return render_template('domain_add.html',
                                templates=templates,
-                               accounts=accounts)
+                               accounts=accounts,
+                               catalog_zones=catalog_zones,
+                               domain_override_toggle=domain_override_toggle)
 
 
 
@@ -498,7 +480,7 @@ def delete(domain_name):
     if result['status'] == 'error':
         abort(500)
 
-    history = History(msg='Delete domain {0}'.format(
+    history = History(msg='Delete zone {0}'.format(
         pretty_domain_name(domain_name)),
                       created_by=current_user.username)
     history.add()
@@ -516,18 +498,25 @@ def setting(domain_name):
             abort(404)
         users = User.query.all()
         accounts = Account.query.order_by(Account.name).all()
+        catalog_zones = Domain.query.filter(Domain.type == 'Producer').all()
 
         # get list of user ids to initialize selection data
         d = Domain(name=domain_name)
         domain_user_ids = d.get_user()
         account = d.get_account()
+        domain_info = d.get_domain_info(domain_name)
 
         return render_template('domain_setting.html',
                                domain=domain,
                                users=users,
                                domain_user_ids=domain_user_ids,
                                accounts=accounts,
-                               domain_account=account)
+                               catalog_zones=catalog_zones,
+                               zone_catalog=domain_info.get("catalog"),
+                               domain_account=account,
+                               zone_type=domain_info["kind"].lower(),
+                               masters=','.join(domain_info["masters"]),
+                               soa_edit_api=domain_info["soa_edit_api"].upper())
 
     if request.method == 'POST':
         # username in right column
@@ -542,9 +531,9 @@ def setting(domain_name):
         d.grant_privileges(new_user_ids)
 
         history = History(
-            msg='Change domain {0} access control'.format(
+            msg='Change zone {0} access control'.format(
                 pretty_domain_name(domain_name)),
-            detail=str({'user_has_access': new_user_list}),
+            detail=json.dumps({'user_has_access': new_user_list}),
             created_by=current_user.username,
             domain_id=d.id)
         history.add()
@@ -580,12 +569,44 @@ def change_type(domain_name):
                            kind=domain_type,
                            masters=domain_master_ips)
     if status['status'] == 'ok':
-        history = History(msg='Update type for domain {0}'.format(
+        history = History(msg='Update type for zone {0}'.format(
                 pretty_domain_name(domain_name)),
-                          detail=str({
+                          detail=json.dumps({
                               "domain": domain_name,
                               "type": domain_type,
                               "masters": domain_master_ips
+                          }),
+                          created_by=current_user.username,
+                          domain_id=Domain().get_id_by_name(domain_name))
+        history.add()
+        return redirect(url_for('domain.setting', domain_name = domain_name))
+    else:
+        abort(500)
+
+
+@domain_bp.route('/setting/<path:domain_name>/change_catalog',
+                 methods=['POST'])
+@login_required
+@operator_role_required
+def change_catalog(domain_name):
+    domain = Domain.query.filter(Domain.name == domain_name).first()
+    if not domain:
+        abort(404)
+    domain_catalog = request.form.get('domain_catalog')
+    if domain_catalog is None:
+        abort(500)
+    if domain_catalog == '0':
+        domain_catalog = ''
+
+    d = Domain()
+    status = d.update_catalog(domain_name=domain_name,
+                           catalog_name=domain_catalog)
+    if status['status'] == 'ok':
+        history = History(msg='Update catalog for zone {0}'.format(
+                pretty_domain_name(domain_name)),
+                          detail=json.dumps({
+                              "domain": domain_name,
+                              "catalog": domain_catalog
                           }),
                           created_by=current_user.username,
                           domain_id=Domain().get_id_by_name(domain_name))
@@ -614,7 +635,7 @@ def change_soa_edit_api(domain_name):
                                   soa_edit_api=new_setting)
     if status['status'] == 'ok':
         history = History(
-            msg='Update soa_edit_api for domain {0}'.format(
+            msg='Update soa_edit_api for zone {0}'.format(
                 pretty_domain_name(domain_name)),
             detail = json.dumps({
                 'domain': domain_name,
@@ -658,7 +679,7 @@ def record_apply(domain_name):
         domain = Domain.query.filter(Domain.name == domain_name).first()
 
         if domain:
-            current_app.logger.debug('Current domain serial: {0}'.format(
+            current_app.logger.debug('Current zone serial: {0}'.format(
                 domain.serial))
 
             if int(submitted_serial) != domain.serial:
@@ -675,18 +696,18 @@ def record_apply(domain_name):
                     'status':
                     'error',
                     'msg':
-                    'Domain name {0} does not exist'.format(pretty_domain_name(domain_name))
+                    'Zone name {0} does not exist'.format(pretty_domain_name(domain_name))
                 }), 404)
 
         r = Record()
         result = r.apply(domain_name, submitted_record)
         if result['status'] == 'ok':
             history = History(
-                msg='Apply record changes to domain {0}'.format(pretty_domain_name(domain_name)),
+                msg='Apply record changes to zone {0}'.format(pretty_domain_name(domain_name)),
                 detail = json.dumps({
                         'domain': domain_name,
-                        'add_rrests': result['data'][0]['rrsets'],
-                        'del_rrests': result['data'][1]['rrsets']
+                        'add_rrsets': result['data'][0]['rrsets'],
+                        'del_rrsets': result['data'][1]['rrsets']
                     }),
                 created_by=current_user.username,
                 domain_id=domain.id)
@@ -694,7 +715,7 @@ def record_apply(domain_name):
             return make_response(jsonify(result), 200)
         else:
             history = History(
-                msg='Failed to apply record changes to domain {0}'.format(
+                msg='Failed to apply record changes to zone {0}'.format(
                     pretty_domain_name(domain_name)),
                 detail = json.dumps({
                         'domain': domain_name,
@@ -721,7 +742,7 @@ def record_apply(domain_name):
 @can_access_domain
 def record_update(domain_name):
     """
-    This route is used for domain work as Slave Zone only
+    This route is used for zone work as Slave Zone only
     Pulling the records update from its Master
     """
     try:
@@ -779,7 +800,7 @@ def dnssec_enable(domain_name):
     dnssec = domain.enable_domain_dnssec(domain_name)
     domain_object = Domain.query.filter(domain_name == Domain.name).first()
     history = History(
-        msg='DNSSEC was enabled for domain ' + domain_name ,
+        msg='DNSSEC was enabled for zone ' + domain_name ,
         created_by=current_user.username,
         domain_id=domain_object.id)
     history.add()
@@ -794,11 +815,20 @@ def dnssec_disable(domain_name):
     domain = Domain()
     dnssec = domain.get_domain_dnssec(domain_name)
 
+    if dnssec.get('status') != 'ok':
+        return make_response(jsonify(dnssec), 502)
+
     for key in dnssec['dnssec']:
-        domain.delete_dnssec_key(domain_name, key['id'])
+        result = domain.delete_dnssec_key(domain_name, key['id'])
+        if result.get('status') != 'ok':
+            return make_response(jsonify(result), 502)
+    rectify = domain.set_domain_api_rectify(domain_name, False)
+    if rectify.get('status') != 'ok':
+        return make_response(jsonify(rectify), 502)
     domain_object = Domain.query.filter(domain_name == Domain.name).first()
+    domain_object.dnssec = 0
     history = History(
-        msg='DNSSEC was disabled for domain ' + domain_name ,
+        msg='DNSSEC was disabled for zone ' + domain_name ,
         created_by=current_user.username,
         domain_id=domain_object.id)
     history.add()
@@ -875,7 +905,7 @@ def admin_setdomainsetting(domain_name):
                     }), 400)
         except Exception as e:
             current_app.logger.error(
-                'Cannot change domain setting. Error: {0}'.format(e))
+                'Cannot change zone setting. Error: {0}'.format(e))
             current_app.logger.debug(traceback.format_exc())
             return make_response(
                 jsonify({

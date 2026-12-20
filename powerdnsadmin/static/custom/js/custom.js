@@ -1,5 +1,488 @@
 var dnssecKeyList = []
 
+function formatUtcDateTimeLocal(value) {
+    if (!value) {
+        return value;
+    }
+
+    var normalized = String(value).trim().replace(' ', 'T');
+    if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(normalized)) {
+        normalized += 'Z';
+    }
+
+    var date = new Date(normalized);
+    if (Number.isNaN(date.getTime())) {
+        return value;
+    }
+
+    var pad = function (part) {
+        return String(part).padStart(2, '0');
+    };
+
+    return date.getFullYear() + '-' +
+        pad(date.getMonth() + 1) + '-' +
+        pad(date.getDate()) + ' ' +
+        pad(date.getHours()) + ':' +
+        pad(date.getMinutes()) + ':' +
+        pad(date.getSeconds());
+}
+
+// Baseline options shared by every DataTable on the site. Page-specific
+// options (columnDefs, lengthMenu, ajax, etc.) are merged on top per table.
+var DATATABLE_DEFAULTS = {
+    "paging": true,
+    "lengthChange": true,
+    "searching": true,
+    "ordering": true,
+    "info": true,
+    "autoWidth": false
+};
+
+function initDataTable(selector, options) {
+    return $(selector).DataTable($.extend(true, {}, DATATABLE_DEFAULTS, options || {}));
+}
+
+// Responsive table containers clip absolutely positioned dropdown menus. Move
+// dashboard action menus to the document while they are open so Popper can
+// position them against the viewport, then restore their original DOM position.
+var dashboardDropdownPortals = new WeakMap();
+
+function initializeDashboardDropdownPortals() {
+    document.addEventListener('show.bs.dropdown', function (event) {
+        var toggle = event.target;
+        var dropdown = toggle.closest('.dashboard-action-dropdown');
+        if (!dropdown || dashboardDropdownPortals.has(toggle)) {
+            return;
+        }
+
+        var menu = dropdown.querySelector(':scope > .dropdown-menu');
+        if (!menu) {
+            return;
+        }
+
+        dashboardDropdownPortals.set(toggle, {
+            menu: menu,
+            parent: menu.parentNode,
+            nextSibling: menu.nextSibling
+        });
+        document.body.appendChild(menu);
+    });
+
+    document.addEventListener('shown.bs.dropdown', function (event) {
+        if (!dashboardDropdownPortals.has(event.target)) {
+            return;
+        }
+
+        var dropdown = bootstrap.Dropdown.getInstance(event.target);
+        if (dropdown) {
+            dropdown.update();
+        }
+    });
+
+    document.addEventListener('hidden.bs.dropdown', function (event) {
+        var portal = dashboardDropdownPortals.get(event.target);
+        if (!portal) {
+            return;
+        }
+
+        portal.parent.insertBefore(portal.menu, portal.nextSibling);
+        dashboardDropdownPortals.delete(event.target);
+    });
+}
+
+function initializeNativeValidation() {
+    document.querySelectorAll('form.needs-validation').forEach(function (form) {
+        form.addEventListener('submit', function (event) {
+            if (!form.checkValidity()) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+            form.classList.add('was-validated');
+        });
+    });
+}
+
+function initializeNavbarSearch() {
+    var root = document.querySelector('[data-pda-navbar-search]');
+    if (!root) {
+        return;
+    }
+
+    var input = document.getElementById('navbar_global_search');
+    var clearButton = root.querySelector('[data-pda-navbar-search-clear]');
+    var toggleButton = root.querySelector('[data-pda-navbar-search-toggle]');
+    var bar = root.closest('.pda-navbar-bar');
+    var desktopSearchQuery = window.matchMedia('(min-width: 992px)');
+
+    if (!input) {
+        return;
+    }
+
+    function isExpanded() {
+        return root.classList.contains('is-expanded');
+    }
+
+    function isDesktopSearch() {
+        return desktopSearchQuery.matches;
+    }
+
+    function isTypingTarget(element) {
+        if (!element || element === document.body || element === document.documentElement) {
+            return false;
+        }
+
+        var tag = (element.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+            return true;
+        }
+        if (element.isContentEditable) {
+            return true;
+        }
+
+        var role = element.getAttribute && element.getAttribute('role');
+        return role === 'textbox' || role === 'combobox' || role === 'searchbox';
+    }
+
+    function syncClearButton() {
+        if (!clearButton) {
+            return;
+        }
+        clearButton.hidden = !input.value;
+    }
+
+    function setToggleState(expanded) {
+        if (!toggleButton) {
+            return;
+        }
+
+        toggleButton.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        if (expanded) {
+            toggleButton.setAttribute('aria-label', 'Close global search');
+            toggleButton.setAttribute('title', 'Close global search');
+        } else {
+            toggleButton.setAttribute('aria-label', 'Global search');
+            toggleButton.setAttribute('title', 'Global search');
+        }
+    }
+
+    function expandSearch() {
+        root.classList.add('is-expanded');
+        if (bar) {
+            bar.classList.add('is-search-open');
+        }
+        setToggleState(true);
+    }
+
+    function collapseSearch() {
+        root.classList.remove('is-expanded');
+        if (bar) {
+            bar.classList.remove('is-search-open');
+        }
+        setToggleState(false);
+    }
+
+    function focusSearch() {
+        if (!isDesktopSearch()) {
+            expandSearch();
+        }
+        input.focus();
+        if (typeof input.select === 'function') {
+            input.select();
+        }
+    }
+
+    syncClearButton();
+    if (input.value && !isDesktopSearch()) {
+        expandSearch();
+    }
+
+    input.addEventListener('input', syncClearButton);
+
+    if (clearButton) {
+        clearButton.addEventListener('click', function () {
+            input.value = '';
+            syncClearButton();
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+            input.focus();
+        });
+    }
+
+    if (toggleButton) {
+        toggleButton.addEventListener('click', function (event) {
+            if (isDesktopSearch()) {
+                return;
+            }
+
+            event.preventDefault();
+            if (isExpanded()) {
+                collapseSearch();
+                input.blur();
+            } else {
+                focusSearch();
+            }
+        });
+    }
+
+    document.addEventListener('keydown', function (event) {
+        if (document.querySelector('.modal.show')) {
+            return;
+        }
+
+        var isModK = (event.key === 'k' || event.key === 'K') &&
+            (event.metaKey || event.ctrlKey) && !event.altKey;
+        var isSlash = event.key === '/' && !event.metaKey && !event.ctrlKey &&
+            !event.altKey && !event.shiftKey;
+        var searchHasFocus = root.contains(document.activeElement);
+
+        if (isModK) {
+            event.preventDefault();
+            focusSearch();
+            return;
+        }
+
+        if (isSlash && !isTypingTarget(event.target)) {
+            event.preventDefault();
+            focusSearch();
+            return;
+        }
+
+        if (event.key === 'Escape' && searchHasFocus) {
+            if (!isDesktopSearch()) {
+                collapseSearch();
+            }
+            input.blur();
+        }
+    });
+
+    document.addEventListener('pointerdown', function (event) {
+        if (isDesktopSearch() || !isExpanded() || root.contains(event.target)) {
+            return;
+        }
+        collapseSearch();
+    });
+}
+
+document.addEventListener('DOMContentLoaded', initializeNativeValidation);
+document.addEventListener('DOMContentLoaded', initializeDashboardDropdownPortals);
+document.addEventListener('DOMContentLoaded', initializeNavbarSearch);
+
+function getModalElement(target) {
+    if (typeof target === 'string') {
+        return document.querySelector(target);
+    }
+    if (target && target.jquery) {
+        return target.get(0);
+    }
+    return target;
+}
+
+function getModal(target) {
+    var element = getModalElement(target);
+    return element ? bootstrap.Modal.getOrCreateInstance(element) : null;
+}
+
+function showModal(target) {
+    var modal = getModal(target);
+    if (modal) {
+        modal.show();
+    }
+}
+
+function hideModal(target) {
+    var modal = getModal(target);
+    if (modal) {
+        modal.hide();
+    }
+}
+
+function showMessageModal(target, message) {
+    var element = getModalElement(target);
+    if (!element) {
+        return;
+    }
+    var messageElement = element.querySelector('.modal-body p');
+    if (messageElement) {
+        messageElement.textContent = message;
+    }
+    showModal(element);
+}
+
+function showErrorModal(message) {
+    showMessageModal('#modal_error', message);
+}
+
+function showSuccessModal(message) {
+    showMessageModal('#modal_success', message);
+}
+
+function getFormControlElement(target) {
+    return typeof target === 'string' ? document.querySelector(target) : target;
+}
+
+function initializeDualList(target, options) {
+    var source = getFormControlElement(target);
+    if (!source || source.dataset.pdaDualListInitialized === 'true') {
+        return;
+    }
+
+    options = options || {};
+    var itemName = options.itemName || 'items';
+    var wrapper = document.createElement('div');
+    var availableList = document.createElement('select');
+    var selectedList = document.createElement('select');
+    var availableSearch = document.createElement('input');
+    var selectedSearch = document.createElement('input');
+
+    wrapper.className = 'pda-dual-list row g-2 align-items-center';
+    availableList.className = 'form-select pda-dual-list-options';
+    selectedList.className = 'form-select pda-dual-list-options';
+    availableList.multiple = true;
+    selectedList.multiple = true;
+    availableList.setAttribute('aria-label', 'Available ' + itemName);
+    selectedList.setAttribute('aria-label', 'Selected ' + itemName);
+
+    [availableSearch, selectedSearch].forEach(function (input) {
+        input.type = 'search';
+        input.className = 'form-control form-control-sm mb-2';
+        input.autocomplete = 'off';
+    });
+    availableSearch.placeholder = 'Filter available ' + itemName;
+    selectedSearch.placeholder = 'Filter selected ' + itemName;
+
+    function createColumn(title, search, list) {
+        var column = document.createElement('div');
+        var label = document.createElement('label');
+        column.className = 'col-12 col-md-5';
+        label.className = 'form-label fw-semibold';
+        label.textContent = title;
+        column.appendChild(label);
+        column.appendChild(search);
+        column.appendChild(list);
+        return column;
+    }
+
+    function createButton(label, title, handler) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-outline-secondary btn-sm';
+        button.textContent = label;
+        button.title = title;
+        button.setAttribute('aria-label', title);
+        button.addEventListener('click', handler);
+        return button;
+    }
+
+    function visibleSourceOptions(selected, query) {
+        var normalizedQuery = query.trim().toLocaleLowerCase();
+        return Array.from(source.options).filter(function (option) {
+            return option.selected === selected &&
+                (!normalizedQuery || option.text.toLocaleLowerCase().includes(normalizedQuery));
+        });
+    }
+
+    function copyOption(option) {
+        var copy = new Option(option.text, option.value);
+        copy.disabled = option.disabled;
+        copy.style.cssText = option.style.cssText;
+        copy.title = option.title;
+        return copy;
+    }
+
+    function replaceListOptions(list, optionsToRender) {
+        list.replaceChildren();
+        optionsToRender.forEach(function (option) {
+            list.appendChild(copyOption(option));
+        });
+    }
+
+    function render() {
+        replaceListOptions(
+            availableList,
+            visibleSourceOptions(false, availableSearch.value)
+        );
+        replaceListOptions(
+            selectedList,
+            visibleSourceOptions(true, selectedSearch.value)
+        );
+    }
+
+    function notifyChange() {
+        source.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+
+    function setSelection(list, selected) {
+        var values = new Set(Array.from(list.selectedOptions).map(function (option) {
+            return option.value;
+        }));
+        Array.from(source.options).forEach(function (option) {
+            if (values.has(option.value) && !option.disabled) {
+                option.selected = selected;
+            }
+        });
+        notifyChange();
+        render();
+    }
+
+    function setVisibleSelection(selected) {
+        var search = selected ? selectedSearch.value : availableSearch.value;
+        visibleSourceOptions(selected, search).forEach(function (option) {
+            if (!option.disabled) {
+                option.selected = !selected;
+            }
+        });
+        notifyChange();
+        render();
+    }
+
+    var controls = document.createElement('div');
+    controls.className = 'col-12 col-md-2 d-grid gap-2 pda-dual-list-controls';
+    controls.appendChild(createButton('›', 'Add selected ' + itemName, function () {
+        setSelection(availableList, true);
+    }));
+    controls.appendChild(createButton('»', 'Add all visible ' + itemName, function () {
+        setVisibleSelection(false);
+    }));
+    controls.appendChild(createButton('‹', 'Remove selected ' + itemName, function () {
+        setSelection(selectedList, false);
+    }));
+    controls.appendChild(createButton('«', 'Remove all visible ' + itemName, function () {
+        setVisibleSelection(true);
+    }));
+
+    wrapper.appendChild(createColumn('Available', availableSearch, availableList));
+    wrapper.appendChild(controls);
+    wrapper.appendChild(createColumn('Selected', selectedSearch, selectedList));
+
+    availableSearch.addEventListener('input', render);
+    selectedSearch.addEventListener('input', render);
+    availableList.addEventListener('dblclick', function () {
+        setSelection(availableList, true);
+    });
+    selectedList.addEventListener('dblclick', function () {
+        setSelection(selectedList, false);
+    });
+
+    source.classList.add('d-none');
+    source.dataset.pdaDualListInitialized = 'true';
+    source.insertAdjacentElement('afterend', wrapper);
+    source.pdaDualList = {render: render};
+    render();
+}
+
+function clearDualListSelection(target) {
+    var source = getFormControlElement(target);
+    if (!source) {
+        return;
+    }
+    Array.from(source.options).forEach(function (option) {
+        option.selected = false;
+    });
+    source.dispatchEvent(new Event('change', {bubbles: true}));
+    if (source.pdaDualList) {
+        source.pdaDualList.render();
+    }
+}
+
 function applyChanges(data, url, showResult, refreshPage) {
     $.ajax({
         type : "POST",
@@ -12,13 +495,7 @@ function applyChanges(data, url, showResult, refreshPage) {
             console.log("Applied changes successfully.");
             console.log(data);
             if (showResult) {
-                var modal = $("#modal_success");
-                if (data['msg']) {
-                    modal.find('.modal-body p').text(data['msg']);
-                } else {
-                    modal.find('.modal-body p').text("Applied changes successfully");
-                }
-                modal.modal('show');
+                showSuccessModal(data['msg'] || "Applied changes successfully");
             }
             if (refreshPage) {
                 location.reload(true);
@@ -30,10 +507,8 @@ function applyChanges(data, url, showResult, refreshPage) {
 
         error : function(jqXHR, status) {
             console.log(jqXHR);
-            var modal = $("#modal_error");
             var responseJson = jQuery.parseJSON(jqXHR.responseText);
-            modal.find('.modal-body p').text(responseJson['msg']);
-            modal.modal('show');
+            showErrorModal(responseJson['msg']);
         }
     });
 }
@@ -41,30 +516,26 @@ function applyChanges(data, url, showResult, refreshPage) {
 function applyRecordChanges(data, domain) {
     $.ajax({
         type : "POST",
-        url : $SCRIPT_ROOT + '/domain/' + domain + '/apply',
+        url : $SCRIPT_ROOT + '/domain/' + encodeURIComponent(domain) + '/apply',
         data : JSON.stringify(data),// now data come in this function
         contentType : "application/json; charset=utf-8",
         crossDomain : true,
         dataType : "json",
         success : function(data, status, jqXHR) {
             // update Apply button value
-            $.getJSON($SCRIPT_ROOT + '/domain/' + domain + '/info', function(data) {
+            $.getJSON($SCRIPT_ROOT + '/domain/' + encodeURIComponent(domain) + '/info', function(data) {
                 $(".button_apply_changes").val(data['serial']);
             });
 
             console.log("Applied changes successfully.")
-            var modal = $("#modal_success");
-            modal.find('.modal-body p').text("Applied changes successfully");
-            modal.modal('show');
+            showSuccessModal("Applied changes successfully");
             setTimeout(() => {window.location.reload()}, 2000);
         },
 
         error : function(jqXHR, status) {
             console.log(jqXHR);
-            var modal = $("#modal_error");
             var responseJson = jQuery.parseJSON(jqXHR.responseText);
-            modal.find('.modal-body p').text(responseJson['msg']);
-            modal.modal('show');
+            showErrorModal(responseJson['msg']);
         }
     });
 }
@@ -108,8 +579,8 @@ function saveRow(oTable, nRow) {
     oTable.cell(nRow,5).data(jqInputs[2].value);
 
     var record = jqInputs[0].value;
-    var button_edit = "<button type=\"button\" class=\"btn btn-flat btn-warning button_edit\" id=\"" + record +  "\">Edit&nbsp;<i class=\"fa fa-edit\"></i></button>"
-    var button_delete = "<button type=\"button\" class=\"btn btn-flat btn-danger button_delete\" id=\"" + record +  "\">Delete&nbsp;<i class=\"fa fa-trash\"></i></button>"
+    var button_edit = "<button type=\"button\" class=\"btn btn-warning button_edit\" id=\"" + record +  "\">Edit&nbsp;<i class=\"fa fa-edit\"></i></button>"
+    var button_delete = "<button type=\"button\" class=\"btn btn-danger button_delete\" id=\"" + record +  "\">Delete&nbsp;<i class=\"fa fa-trash\"></i></button>"
 
     oTable.cell(nRow,6).data(button_edit);
     oTable.cell(nRow,7).data(button_delete);
@@ -152,13 +623,13 @@ function editRow(oTable, nRow) {
       ttl_opts += "<option value=\"" + aData[3] + "\">" + sec2str(aData[3]) + "</option>";
     }
     jqTds[0].innerHTML = '<input type="text" id="edit-row-focus" class="form-control input-small" value="' + aData[0] + '">';
-    jqTds[1].innerHTML = '<select class="form-control" id="record_type" name="record_type" value="' + aData[1]  + '">' + record_types + '</select>';
-    jqTds[2].innerHTML = '<select class="form-control" id="record_status" name="record_status" value="' + aData[2]  + '"><option value="false">Active</option><option value="true">Disabled</option></select>';
-    jqTds[3].innerHTML = '<select class="form-control" id="record_ttl" name="record_ttl" value="' + aData[3]  + '">' + ttl_opts + '</select>';
+    jqTds[1].innerHTML = '<select class="form-select" id="record_type" name="record_type" value="' + aData[1]  + '">' + record_types + '</select>';
+    jqTds[2].innerHTML = '<select class="form-select" id="record_status" name="record_status" value="' + aData[2]  + '"><option value="false">Active</option><option value="true">Disabled</option></select>';
+    jqTds[3].innerHTML = '<select class="form-select" id="record_ttl" name="record_ttl" value="' + aData[3]  + '">' + ttl_opts + '</select>';
     jqTds[4].innerHTML = '<input type="text" style="display:table-cell; width:100% !important" id="current_edit_record_data" name="current_edit_record_data" class="form-control input-small advance-data" value="' + aData[4].replace(/\"/g,"&quot;") + '">';
     jqTds[5].innerHTML = '<input type="text" style="display:table-cell; width:100% !important" id="record_comment" name="record_comment" class="form-control input-small advance-data" value="' + aData[5].replace(/\"/g, "&quot;") + '">';
-    jqTds[6].innerHTML = '<button type="button" class="btn btn-flat btn-primary button_save">Save</button>';
-    jqTds[7].innerHTML = '<button type="button" class="btn btn-flat btn-primary button_cancel">Cancel</button>';
+    jqTds[6].innerHTML = '<button type="button" class="btn btn-primary button_save">Save</button>';
+    jqTds[7].innerHTML = '<button type="button" class="btn btn-primary button_cancel">Cancel</button>';
 
     // set current value of dropdown column
     if (aData[2] == 'Active'){
@@ -184,7 +655,7 @@ function enable_dns_sec(url, csrf_token) {
           modal.find('.modal-body p').text(data['msg']);
       }
       else {
-        modal.modal('hide');
+        hideModal(modal);
         //location.reload();
         window.location.reload(true);
       }
@@ -204,17 +675,15 @@ function getdnssec(url, domain){
             var dnssec_msg = '';
             var dnssec = data['dnssec'];
 
-            if (dnssec.length == 0 && parseFloat(PDNS_VERSION) >= 4.1) {
+            if (dnssec.length == 0) {
               dnssec_msg = '<h3>DNSSEC is disabled. Click on Enable to activate it.';
               modal.find('.modal-body p').html(dnssec_msg);
-              dnssec_footer = '<button type="button" class="btn btn-flat btn-success button_dnssec_enable pull-left" id="'+domain+'">Enable</button><button type="button" class="btn btn-flat btn-default pull-right" data-dismiss="modal">Cancel</button>';
+              dnssec_footer = '<button type="button" class="btn btn-success button_dnssec_enable float-start" id="'+domain+'">Enable</button><button type="button" class="btn btn-secondary float-end" data-bs-dismiss="modal">Cancel</button>';
               modal.find('.modal-footer ').html(dnssec_footer);
             }
             else {
-                if (parseFloat(PDNS_VERSION) >= 4.1) {
-                  dnssec_footer = '<button type="button" class="btn btn-flat btn-danger button_dnssec_disable pull-left" id="'+domain+'">Disable DNSSEC</button><button type="button" class="btn btn-flat btn-default pull-right" data-dismiss="modal">Close</button>';
-                  modal.find('.modal-footer ').html(dnssec_footer);
-                }
+                dnssec_footer = '<button type="button" class="btn btn-danger button_dnssec_disable float-start" id="'+domain+'">Disable DNSSEC</button><button type="button" class="btn btn-secondary float-end" data-bs-dismiss="modal">Close</button>';
+                modal.find('.modal-footer ').html(dnssec_footer);
                 for (var i = 0; i < dnssec.length; i++) {
                   if (dnssec[i]['active']){
                       dnssec_msg += '<form>'+
@@ -236,7 +705,7 @@ function getdnssec(url, domain){
             }
             modal.find('.modal-body p').html(dnssec_msg);
         }
-        modal.modal('show');
+        showModal(modal);
     });
 }
 
@@ -301,5 +770,18 @@ function copy_otp_secret_to_clipboard() {
     copyBox.setSelectionRange(0, 99999); /* For mobile devices */
     navigator.clipboard.writeText(copyBox.value);
     $("#copy_tooltip").css("visibility", "visible");
-    setTimeout(function(){ $("#copy_tooltip").css("visibility", "collapse"); }, 2000);
+    setTimeout(function(){ $("#copy_tooltip").css("visibility", "hidden"); }, 2000);
   }
+
+// Side menu nav bar active selection
+/** add active class and stay opened when selected */
+
+// for sidebar menu entirely but not cover treeview
+$('ul.sidebar-menu a').filter(function() {
+    return this.href == window.location.href.split('?')[0];
+}).addClass('active');
+
+// for treeview
+$('ul.nav-treeview a').filter(function() {
+    return this.href == window.location.href.split('?')[0];
+}).parentsUntil(".sidebar-menu > .nav-treeview").addClass('menu-open').prev('a').addClass('active');

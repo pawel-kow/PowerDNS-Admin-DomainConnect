@@ -1,75 +1,98 @@
+import re
+
 from flask_assets import Bundle, Environment, Filter
 
 
 class ConcatFilter(Filter):
     """
     Filter that merges files, placing a semicolon between them.
-
-    Fixes issues caused by missing semicolons at end of JS assets, for example
-    with last statement of jquery.pjax.js.
     """
     def concat(self, out, hunks, **kw):
         out.write(';'.join([h.data() for h, info in hunks]))
 
 
-css_login = Bundle('node_modules/bootstrap/dist/css/bootstrap.css',
-                   'node_modules/font-awesome/css/font-awesome.css',
-                   'node_modules/ionicons/dist/css/ionicons.css',
-                   'node_modules/icheck/skins/square/blue.css',
-                   'node_modules/admin-lte/dist/css/AdminLTE.css',
-                   filters=('cssmin', 'cssrewrite'),
-                   output='generated/login.css')
+class ModernBrowserCssFilter(Filter):
+    """
+    Normalize concatenated vendor CSS for the supported browser matrix.
 
-js_login = Bundle('node_modules/jquery/dist/jquery.js',
-                  'node_modules/bootstrap/dist/js/bootstrap.js',
-                  'node_modules/icheck/icheck.js',
-                  'custom/js/custom.js',
-                  filters=(ConcatFilter, 'rjsmin'),
-                  output='generated/login.js')
+    Upstream stylesheets are valid when loaded separately, but embedded
+    ``@charset`` rules become invalid after concatenation. AdminLTE also
+    includes declarations and selectors for browser engines that are outside
+    our supported matrix or have since been removed from Firefox.
+    """
+    _charset = re.compile(
+        r'@charset\s+(?:"[^"]*"|\'[^\']*\')\s*;',
+        re.IGNORECASE,
+    )
+    _obsolete_declarations = re.compile(
+        r'-(?:moz-column-gap|webkit-text-size-adjust)\s*:[^;{}]+;?',
+        re.IGNORECASE,
+    )
+    _obsolete_rules = re.compile(
+        r'[^{}]*::-(?:moz-focus-inner|moz-focus-outer|'
+        r'webkit-slider-thumb:active)[^{]*\{[^{}]*\}',
+        re.IGNORECASE,
+    )
+    _legacy_contrast = re.compile(
+        r'(prefers-contrast\s*:\s*)high\b',
+        re.IGNORECASE,
+    )
 
-js_validation = Bundle('node_modules/bootstrap-validator/dist/validator.js',
-                       output='generated/validation.js')
+    def output(self, _in, out, **kwargs):
+        css = _in.read()
+        css = self._charset.sub('', css)
+        css = self._obsolete_declarations.sub('', css)
+        css = self._obsolete_rules.sub('', css)
+        css = self._legacy_contrast.sub(r'\1more', css)
+        out.write(css)
 
-js_validation = Bundle('node_modules/vanilla-jsoneditor/index.js',
-                       output='generated/vanilla-jsoneditor.js')
+
+css_login = Bundle(
+    'node_modules/@fortawesome/fontawesome-free/css/all.css',
+    'node_modules/admin-lte/dist/css/adminlte.css',
+    filters=(ModernBrowserCssFilter, 'rcssmin', 'cssrewrite'),
+    output='generated/login.css')
+
+js_login = Bundle(
+    'node_modules/jquery/dist/jquery.js',
+    'node_modules/knockout/build/output/knockout-latest.js',
+    'node_modules/bootstrap/dist/js/bootstrap.bundle.js',
+    'custom/js/custom.js',
+    filters=(ConcatFilter, 'rjsmin'),
+    output='generated/login.js')
 
 css_main = Bundle(
-    'node_modules/bootstrap/dist/css/bootstrap.css',
-    'node_modules/font-awesome/css/font-awesome.css',
-    'node_modules/ionicons/dist/css/ionicons.css',
-    'node_modules/datatables.net-bs/css/dataTables.bootstrap.css',
-    'node_modules/icheck/skins/square/blue.css',
-    'node_modules/multiselect/css/multi-select.css',
-    'node_modules/admin-lte/dist/css/AdminLTE.css',
-    'node_modules/admin-lte/dist/css/skins/_all-skins.css',
+    'node_modules/@fortawesome/fontawesome-free/css/all.css',
+    'node_modules/admin-lte/dist/css/adminlte.css',
+    'node_modules/datatables.net-bs5/css/dataTables.bootstrap5.css',
     'custom/css/custom.css',
-    'node_modules/bootstrap-datepicker/dist/css/bootstrap-datepicker.css',
-    filters=('cssmin', 'cssrewrite'),
+    filters=(ModernBrowserCssFilter, 'rcssmin', 'cssrewrite'),
     output='generated/main.css')
 
-js_main = Bundle('node_modules/jquery/dist/jquery.js',
-                 'node_modules/jquery-ui-dist/jquery-ui.js',
-                 'node_modules/bootstrap/dist/js/bootstrap.js',
-                 'node_modules/datatables.net/js/jquery.dataTables.js',
-                 'node_modules/datatables.net-bs/js/dataTables.bootstrap.js',
-                 'node_modules/jquery-sparkline/jquery.sparkline.js',
-                 'node_modules/jquery-slimscroll/jquery.slimscroll.js',
-                 'node_modules/icheck/icheck.js',
-                 'node_modules/fastclick/lib/fastclick.js',
-                 'node_modules/moment/moment.js',
-                 'node_modules/admin-lte/dist/js/adminlte.js',
-                 'node_modules/multiselect/js/jquery.multi-select.js',
-                 'node_modules/datatables.net-plugins/sorting/natural.js',
-                 'node_modules/jtimeout/src/jTimeout.js',
-                 'node_modules/jquery.quicksearch/src/jquery.quicksearch.js',
-                 'custom/js/custom.js',
-                 'node_modules/bootstrap-datepicker/dist/js/bootstrap-datepicker.js',
-                 filters=(ConcatFilter, 'rjsmin'),
-                 output='generated/main.js')
+js_main = Bundle(
+    'node_modules/jquery/dist/jquery.js',
+    'node_modules/jquery-validation/dist/jquery.validate.js',
+    'node_modules/jtimeout/src/jTimeout.js',
+    'node_modules/bootstrap/dist/js/bootstrap.bundle.js',
+    'node_modules/datatables.net/js/jquery.dataTables.js',
+    'node_modules/datatables.net-bs5/js/dataTables.bootstrap5.js',
+    'node_modules/datatables.net-plugins/sorting/natural.js',
+    'node_modules/admin-lte/dist/js/adminlte.js',
+    'node_modules/knockout/build/output/knockout-latest.js',
+    'custom/js/app-authentication-settings-editor.js',
+    'custom/js/custom.js',
+    'custom/js/record-helper.js',
+    filters=(ConcatFilter, 'rjsmin'),
+    output='generated/main.js')
+
+# ES module imported by the Domain Connect template editor.
+js_jsoneditor = Bundle(
+    'node_modules/vanilla-jsoneditor/index.js',
+    output='generated/vanilla-jsoneditor.js')
 
 assets = Environment()
 assets.register('js_login', js_login)
-assets.register('js_validation', js_validation)
 assets.register('css_login', css_login)
 assets.register('js_main', js_main)
+assets.register('js_jsoneditor', js_jsoneditor)
 assets.register('css_main', css_main)

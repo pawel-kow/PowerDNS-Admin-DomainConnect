@@ -1,0 +1,59 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A fork of PowerDNS-Admin (Flask web UI for PowerDNS) that adds [Domain Connect](https://www.domainconnect.org/) support: a DNS-provider-side template apply flow, plus a template editor/tester. Most fork-specific work happens in `powerdnsadmin/routes/domainconnect.py`, `powerdnsadmin/lib/dc_utils.py`, `powerdnsadmin/templates/dc_*.html` and `base_open.html`. The template engine itself is an external library, `domainconnectzone`, pinned by git tag in `requirements.txt` (Domain-Connect/DomainConnectApplyZone); many commits are just bumps of that tag.
+
+Upstream is merged into the fork (last: release 2026.08.1), so keep edits to upstream files small. Other fork changes in upstream files: the `dc_*` settings, the `js_jsoneditor` bundle, sponsor includes, the sidebar entry, returning to the requested URL after login (`session['next']`), and the Templates clone in `docker/common/Dockerfile.app`.
+
+## Commands
+
+Python 3.12+ and system libraries for MySQL client, PostgreSQL, xmlsec1 and LDAP (full list in `.github/workflows/tests.yml`). There is no default database: `SQLALCHEMY_DATABASE_URI` (or `DATABASE_*`) must be set.
+
+```bash
+pip install -r requirements-dev.txt                # includes requirements.txt
+corepack enable && YARN_NODE_LINKER=node-modules yarn install --immutable
+ln -s ../../node_modules powerdnsadmin/static/node_modules
+export FLASK_APP=powerdnsadmin/__init__.py SQLALCHEMY_DATABASE_URI=mysql://user:pw@127.0.0.1/db
+flask db upgrade
+flask assets build                                 # into powerdnsadmin/static/generated
+python run.py                                      # debug server on 127.0.0.1:9191
+flask db migrate -m "message"                      # new Alembic migration after model changes
+```
+
+`docker-compose.yml` in the root is the fork's full stack (app on port 8090, MariaDB, PowerDNS). It reads credentials from `.env` and mounts a checkout of the Domain-Connect/Templates repo from `../Templates` (`prepare_system_ubuntu.sh` creates that checkout and the expected uids/gids). The compose files under `docker/` are upstream's dev, test and browser-test environments, see `docs/running_tests.md`.
+
+The dev container (`.devcontainer/`) has its own Docker daemon (docker-in-docker) for running these stacks.
+
+Tests use pytest and all suites need the MySQL database from `configs/test.py`; smoke and integration also need a live PowerDNS, found through `PDNS_PROTO`, `PDNS_HOST`, `PDNS_PORT` and `PDNS_API_KEY`. The test fixtures drop the whole schema, so never point them at a real database. CI runs the three suites on pull requests.
+
+```bash
+pytest tests/unit
+pytest tests/smoke tests/integration
+pytest tests/integration/test_domainconnect.py -k <name>
+docker compose -f docker/docker-compose-test.yml up --build --abort-on-container-exit --exit-code-from python-tests
+python -W error::SyntaxWarning -m compileall -q powerdnsadmin tests    # checked by CI
+```
+
+## Architecture
+
+**PowerDNS is the source of truth for records.** The local database holds users, roles, accounts, API keys, settings, history and a synced list of zones (`Domain`), but no records. `Record` and `RecordEntry` are not tables. `Domain.update()` syncs the zone list from PowerDNS (also run by `update_zones.py` as a cron job). `Record.apply(domain, submitted_records)` takes the *complete desired zone*, diffs it against the live rrsets, and PATCHes deletes and then replaces, so any editable-type record missing from the input is deleted.
+
+**Request layers.** Blueprints are registered in `powerdnsadmin/routes/__init__.py`. Authorization is by decorators in `decorators.py`: session/role ones for the UI, and `api_*` (basic auth) and `apikey_*` ones for the API. Under `/api/v1`, `/pdnsadmin/*` manages local objects while `/servers/*` is proxied to PowerDNS through `lib/helper.py:forward_request`. CSRF is enforced globally by SeaSurf; new non-browser endpoints must be exempted in `create_app`.
+
+**Configuration.** `create_app` loads `default_config.py`, then the file named by `FLASK_CONF`, then the `create_app` argument, then environment variables (`AppSettings.load_environment`). `AppSettings` in `lib/settings.py` holds the defaults and types of every runtime setting. The `Setting` model stores the values edited in the admin UI; a Flask config or environment value with the upper-cased name overrides the database. To add a setting, put it in both `defaults` and `types`, and in the list in `routes/admin.py` for it to appear in the UI.
+
+**Assets.** Bundles are defined in `assets.py`. The template editor imports the `js_jsoneditor` bundle (vanilla-jsoneditor) as an ES module, so it must stay separate from `js_main`.
+
+**Templates.** Pages use AdminLTE 4, Bootstrap 5 and Font Awesome 7, and set `page_title` and `breadcrumb_items` instead of rendering their own header. Shared JavaScript helpers (`showModal`, `hideModal`, `showErrorModal`, `initDataTable`, `applyChanges`) are in `static/custom/js`.
+
+### Domain Connect flow
+
+All routes are under `/dc`. Templates are JSON files in the folder named by the `dc_template_folder` setting (default `/app/DomainConnectTemplates`), not in the database. The editor also needs `template.schema` from that folder (part of the Domain-Connect/Templates repo).
+
+- **Apply** (`/dc/sync/v2/.../apply`, then `/apply-finalize`): load rrsets, `load_records`, `transform_records_to_dc_format`, `DomainConnect.apply_template`, `transform_records_to_pdns_format`. `apply_template` returns `(records to add, records to delete, final zone)`. Step 1 shows a preview; finalize recomputes everything and passes the final zone to `Record.apply`. The signature check runs over the raw query string minus `sig`, `key` and `_csrf` (`extract_domain_connect_params`), so do not rebuild or reorder it.
+- **Format conversion** in `dc_utils.py` handles relative names (`@`), splitting MX/SRV fields, and `REDIR301`/`REDIR302`, which are stored in PowerDNS as `TYPE65301`/`TYPE65302`. Comments and the disabled flag are not carried through: finalize submits every record as Active with no comment.
+- **Template editor**: `/dc/admin/templates/*` requires login and Operator role or the `allow_user_manage_dc_templates` setting; saving also requires access to the zone named by `providerId`. `/dc/free/templateedit` is the same editor, public and without saving. Both share `template_edit_post_intern` and `dc_template_edit.html`.
+- **Shareable test links**: `encode_apply_state`/`decode_apply_state` pack a test run into a gzip+base64 `token` parameter, signed with HMAC when the `DC_APPLY_STATE_HMAC_KEY` environment variable (hex) is set (Flask config only, not the admin UI). Opening a link accepts unsigned tokens; `/dc/free/update_testdata_token` requires a valid signature and therefore fails if no key is set.

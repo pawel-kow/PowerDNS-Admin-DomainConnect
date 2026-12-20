@@ -3,8 +3,14 @@ import json
 import pytest
 from base64 import b64decode
 
-# The module under test has no Flask dependencies, so import it directly.
 from powerdnsadmin.lib.dc_utils import encode_apply_state, decode_apply_state
+
+
+@pytest.fixture(autouse=True)
+def app_context(app):
+    """Token signing reads DC_APPLY_STATE_HMAC_KEY from the current app."""
+    with app.app_context():
+        yield
 
 
 TEMPLATE = {
@@ -59,9 +65,12 @@ class TestEncodeApplyState:
         payload = json.loads(raw)
         assert "template" in payload
 
-    def test_identical_inputs_produce_identical_tokens(self):
-        kwargs = _base_kwargs()
-        assert encode_apply_state(**kwargs) == encode_apply_state(**kwargs)
+    def test_identical_inputs_differ_only_in_timestamp(self):
+        first = _roundtrip(**_base_kwargs())
+        second = _roundtrip(**_base_kwargs())
+        assert first.pop("saved_at")
+        assert second.pop("saved_at")
+        assert first == second
 
 
 class TestDecodeApplyState:

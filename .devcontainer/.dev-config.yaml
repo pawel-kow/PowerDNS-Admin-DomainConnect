@@ -1,0 +1,16 @@
+# Hosts this dev container needs beyond the dev server's default allowlist.
+allow:
+  # Docker Hub: registry, login tokens, image layers
+  - registry-1.docker.io
+  - auth.docker.io
+  - production.cloudflare.docker.com
+  - production.cloudfront.docker.com
+  # Alpine packages, for building the pre-merge image in migration tests
+  - dl-cdn.alpinelinux.org
+  # Yarn 4, downloaded by corepack
+  - repo.yarnpkg.com
+  # Logo on the login page and the public template editor
+  - www.domainconnect.org
+  # Chrome and Edge, installed by docker/browser-test/browser/Dockerfile
+  - dl.google.com
+  - packages.microsoft.com

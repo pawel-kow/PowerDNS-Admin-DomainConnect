@@ -1,20 +1,20 @@
 import os
 import logging
 from flask import Flask
-from flask_seasurf import SeaSurf
 from flask_mail import Mail
 from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_session import Session
-
 from .lib import utils
 
 
 def create_app(config=None):
+    from powerdnsadmin.lib.settings import AppSettings
     from . import models, routes, services
     from .assets import assets
     app = Flask(__name__)
-    app.config['JSON_SORT_KEYS'] = False
-
+    # Keep the author's key order in Domain Connect templates.
+    app.json.sort_keys = False
+    app.jinja_env.policies['json.dumps_kwargs'] = {'sort_keys': False}
 
     # Read log level from environment variable
     log_level_name = os.environ.get('PDNS_ADMIN_LOG_LEVEL', 'WARNING')
@@ -25,6 +25,14 @@ def create_app(config=None):
         format=
         "[%(asctime)s] [%(filename)s:%(lineno)d] %(levelname)s - %(message)s")
 
+    # Verbose SQLAlchemy pool logging only in debug mode. The development
+    # Compose scenario runs `flask run --debug` (sets FLASK_DEBUG); operators
+    # can also raise PDNS_ADMIN_LOG_LEVEL=DEBUG without Flask debug.
+    flask_debug = os.environ.get('FLASK_DEBUG', '').lower() in (
+        '1', 'true', 'yes', 'on')
+    if log_level == logging.DEBUG or flask_debug:
+        logging.getLogger('sqlalchemy.pool').setLevel(logging.DEBUG)
+
     # If we use Docker + Gunicorn, adjust the
     # log handler
     if "GUNICORN_LOGLEVEL" in os.environ:
@@ -34,31 +42,6 @@ def create_app(config=None):
 
     # Proxy
     app.wsgi_app = ProxyFix(app.wsgi_app)
-
-    # CSRF protection
-    csrf = SeaSurf(app)
-    csrf.exempt(routes.index.dyndns_checkip)
-    csrf.exempt(routes.index.dyndns_update)
-    csrf.exempt(routes.index.saml_authorized)
-    csrf.exempt(routes.api.api_login_create_zone)
-    csrf.exempt(routes.api.api_login_delete_zone)
-    csrf.exempt(routes.api.api_generate_apikey)
-    csrf.exempt(routes.api.api_delete_apikey)
-    csrf.exempt(routes.api.api_update_apikey)
-    csrf.exempt(routes.api.api_zone_subpath_forward)
-    csrf.exempt(routes.api.api_zone_forward)
-    csrf.exempt(routes.api.api_create_zone)
-    csrf.exempt(routes.api.api_create_account)
-    csrf.exempt(routes.api.api_delete_account)
-    csrf.exempt(routes.api.api_update_account)
-    csrf.exempt(routes.api.api_create_user)
-    csrf.exempt(routes.api.api_delete_user)
-    csrf.exempt(routes.api.api_update_user)
-    csrf.exempt(routes.api.api_list_account_users)
-    csrf.exempt(routes.api.api_add_account_user)
-    csrf.exempt(routes.api.api_remove_account_user)
-    csrf.exempt(routes.api.api_zone_cryptokeys)
-    csrf.exempt(routes.api.api_zone_cryptokey)
 
     # Load config from env variables if using docker
     if os.path.exists(os.path.join(app.root_path, 'docker_config.py')):
@@ -71,30 +54,47 @@ def create_app(config=None):
     if 'FLASK_CONF' in os.environ:
         app.config.from_envvar('FLASK_CONF')
 
-    # Load app sepecified configuration
+    # Load app specified configuration
     if config is not None:
         if isinstance(config, dict):
             app.config.update(config)
         elif config.endswith('.py'):
             app.config.from_pyfile(config)
 
+    # Load any settings defined with environment variables
+    AppSettings.load_environment(app)
+
+    # Single source of truth for Docker and bare-metal deployments.
+    app.config['APP_VERSION'] = utils.read_app_version(app.root_path)
+
     # HSTS
     if app.config.get('HSTS_ENABLED'):
         from flask_sslify import SSLify
         _sslify = SSLify(app)  # lgtm [py/unused-local-variable]
 
+    # Flask-SQLAlchemy 3 requires the application database to be initialized
+    # before extensions such as Flask-Session access it.
+    models.init_app(app)
+
     # Load Flask-Session
-    if app.config.get('FILESYSTEM_SESSIONS_ENABLED'):
-        app.config['SESSION_TYPE'] = 'filesystem'
-        sess = Session()
-        sess.init_app(app)
+    app.config['SESSION_TYPE'] = app.config.get('SESSION_TYPE')
+    if 'SESSION_TYPE' in os.environ:
+        app.config['SESSION_TYPE'] = os.environ.get('SESSION_TYPE')
+
+    if app.config.get('SESSION_TYPE') == 'sqlalchemy':
+        app.config['SESSION_SQLALCHEMY'] = models.db
+
+    Session(app)
 
     # SMTP
     app.mail = Mail(app)
 
     # Load app's components
+    if os.environ.get('POWERDNSADMIN_ASSETS_PREBUILT') == '1':
+        # Docker images contain generated bundles but intentionally omit the
+        # Node/Yarn toolchain and source dependency tree.
+        app.config['ASSETS_AUTO_BUILD'] = False
     assets.init_app(app)
-    models.init_app(app)
     routes.init_app(app)
     services.init_app(app)
 
@@ -102,14 +102,12 @@ def create_app(config=None):
     app.jinja_env.filters['display_record_name'] = utils.display_record_name
     app.jinja_env.filters['display_master_name'] = utils.display_master_name
     app.jinja_env.filters['display_second_to_time'] = utils.display_time
-    app.jinja_env.filters[
-        'email_to_gravatar_url'] = utils.email_to_gravatar_url
-    app.jinja_env.filters[
-        'display_setting_state'] = utils.display_setting_state
+    app.jinja_env.filters['display_setting_state'] = utils.display_setting_state
     app.jinja_env.filters['pretty_domain_name'] = utils.pretty_domain_name
+    app.jinja_env.filters['format_datetime_local'] = utils.format_datetime
+    app.jinja_env.filters['format_zone_type'] = utils.format_zone_type
 
-
-    # Register context proccessors
+    # Register context processors
     from .models.setting import Setting
 
     @app.context_processor
@@ -123,8 +121,7 @@ def create_app(config=None):
         return dict(SETTING=setting)
 
     @app.context_processor
-    def inject_mode():
-        setting = app.config.get('OFFLINE_MODE', False)
-        return dict(OFFLINE_MODE=setting)
+    def inject_app_version():
+        return dict(APP_VERSION=app.config['APP_VERSION'])
 
     return app

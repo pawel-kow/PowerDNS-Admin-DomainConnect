@@ -1,8 +1,8 @@
 # PowerDNS-Admin
-A PowerDNS web interface with advanced features.
 
-[![Language grade: Python](https://img.shields.io/lgtm/grade/python/g/PowerDNS-Admin/PowerDNS-Admin.svg?logo=lgtm&logoWidth=18)](https://lgtm.com/projects/g/PowerDNS-Admin/PowerDNS-Admin/context:python)
-[![Language grade: JavaScript](https://img.shields.io/lgtm/grade/javascript/g/PowerDNS-Admin/PowerDNS-Admin.svg?logo=lgtm&logoWidth=18)](https://lgtm.com/projects/g/PowerDNS-Admin/PowerDNS-Admin/context:javascript)
+A web interface for PowerDNS with advanced features.
+
+This fork adds [Domain Connect](https://www.domainconnect.org/) support: applying Domain Connect templates to zones, and an editor for testing templates.
 
 #### Sponsors:
 [<img src="powerdnsadmin/static/img/logo_entri.svg" width="30%"/>](https://www.entri.com)
@@ -14,77 +14,130 @@ A PowerDNS web interface with advanced features.
  <span>Sponsor</span>
 </button>](https://github.com/sponsors/pawel-kow?o=esb)
 
+### Development status
 
-#### Features:
-- Multiple domain management
-- Domain template
-- User management
-- User access management based on domain
-- User activity logging
-- Support Local DB / SAML / LDAP / Active Directory user authentication
-- Support Google / Github / Azure / OpenID OAuth
-- Support Two-factor authentication (TOTP)
-- Dashboard and pdns service statistics
-- DynDNS 2 protocol support
-- Edit IPv6 PTRs using IPv6 addresses directly (no more editing of literal addresses!)
-- Limited API for manipulating zones and records
-- Full IDN/Punycode support
+[![Python tests](https://github.com/PowerDNS-Admin/PowerDNS-Admin/actions/workflows/tests.yml/badge.svg?branch=dev)](https://github.com/PowerDNS-Admin/PowerDNS-Admin/actions/workflows/tests.yml)
+[![CodeQL](https://github.com/PowerDNS-Admin/PowerDNS-Admin/actions/workflows/codeql-analysis.yml/badge.svg?branch=dev)](https://github.com/PowerDNS-Admin/PowerDNS-Admin/actions/workflows/codeql-analysis.yml)
+[![Docker Image](https://github.com/PowerDNS-Admin/PowerDNS-Admin/actions/workflows/build-and-publish.yml/badge.svg?branch=dev)](https://github.com/PowerDNS-Admin/PowerDNS-Admin/actions/workflows/build-and-publish.yml)
+
+## Features
+
+-   Forward and reverse zone management
+-   Zone templating
+-   User management with role-based access control
+-   Zone-specific access control
+-   Activity logging
+-   Authentication:
+    -   Local users
+    -   SAML
+    -   LDAP (OpenLDAP / Active Directory)
+    -   OAuth (Google / GitHub / Microsoft Entra ID / OpenID)
+-   Two-factor authentication (TOTP)
+-   PDNS service configuration and statistics monitoring
+-   DynDNS 2 protocol support
+-   Easy IPv6 PTR record editing
+-   API for zone and record management
+-   Full IDN/Punycode support
+
+## Compatibility
+
+PowerDNS-Admin is built and tested against the current stable release of
+the PowerDNS Authoritative Server, plus recent prior minor releases.
+Support for versions older than 5.0 has been dropped entirely, even where
+PowerDNS itself continues to backport critical/security fixes to them.
+See [`app-support.json`](app-support.json)
+for the exact PowerDNS, Python, and browser versions supported by the
+current release.
 
 ## Running PowerDNS-Admin
-There are several ways to run PowerDNS-Admin. The easiest way is to use Docker.
-If you are looking to install and run PowerDNS-Admin directly onto your system check out the [Wiki](https://github.com/PowerDNS-Admin/PowerDNS-Admin/wiki#installation-guides) for ways to do that.
+
+The quickest way to run PowerDNS-Admin is with Docker. For instructions on installing PowerDNS-Admin directly on your system, please refer to our [installation documentation](docs/wiki/).
 
 ### Docker
-This are two options to run PowerDNS-Admin using Docker.
-To get started as quickly as possible try option 1. If you want to make modifications to the configuration option 2 may be cleaner.
+
+We offer two options for running PowerDNS-Admin with Docker.
 
 #### Option 1: From Docker Hub
-The easiest is to just run the latest Docker image from Docker Hub:
+
+This option is ideal for getting started quickly. To run the latest stable release from Docker Hub, execute the following command:
+
 ```
 $ docker run -d \
     -e SECRET_KEY='a-very-secret-key' \
+    -e SQLALCHEMY_DATABASE_URI='sqlite:////data/powerdns-admin.db' \
     -v pda-data:/data \
     -p 9191:80 \
-    ngoduykhanh/powerdns-admin:latest
+    powerdnsadmin/pda-legacy:latest
 ```
-This creates a volume called `pda-data` to persist the SQLite database with the configuration.
 
-#### Option 2: Using docker-compose
-1. Update the configuration   
-   Edit the `docker-compose.yml` file to update the database connection string in `SQLALCHEMY_DATABASE_URI`.
-   Other environment variables are mentioned in the [legal_envvars](https://github.com/PowerDNS-Admin/PowerDNS-Admin/blob/master/configs/docker_config.py#L5-L46).
-   To use the Docker secrets feature it is possible to append `_FILE` to the environment variables and point to a file with the values stored in it.   
-   Make sure to set the environment variable `SECRET_KEY` to a long random string (https://flask.palletsprojects.com/en/1.1.x/config/#SECRET_KEY)
+This example explicitly selects SQLite and creates a volume named `pda-data` to persist its database. PowerDNS-Admin does not select a database by default.
 
-2. Start docker container
-   ```
-   $ docker-compose up
-   ```
+**Note on image name:** While the image is named `pda-legacy`, it is the current and actively maintained version. The name is a historical artifact.
 
-You can then access PowerDNS-Admin by pointing your browser to http://localhost:9191.
+#### Option 2: Using Docker Compose
+
+This option is recommended if you need to customize the configuration.
+
+1.  **Update the configuration**
+
+    The included Compose configuration starts MySQL and connects PowerDNS-Admin to it automatically. Before deploying, replace the example database passwords in `docker/docker-compose.yml`. You can find a list of other environment variables in the [`AppSettings.defaults`](powerdnsadmin/lib/settings.py) file.
+
+    Database settings can be passed as a single `SQLALCHEMY_DATABASE_URI` or as separate `DATABASE_DRIVER`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, and `DATABASE_EXTRA_PARAMS` variables. Split variables are percent-encoded automatically, so a password with `@` or `#` does not need a second encoded copy. `DATABASE_EXTRA_PARAMS` carries driver-specific URI flags such as `ssl=true`. To use Docker-style secrets, append `_FILE` to an environment variable with a path to a file containing the secret (e.g., `DATABASE_PASSWORD_FILE=/run/secrets/db_password`).
+
+    Ensure you set the `SECRET_KEY` environment variable to a long, random string. For more information, please see the [Flask configuration documentation](https://flask.palletsprojects.com/en/stable/config/#SECRET_KEY).
+
+2.  **Start the container**
+
+    ```
+    # From the root of the project
+    $ docker compose -f docker/docker-compose.yml up --build
+    ```
+
+You can now access PowerDNS-Admin in your browser at http://localhost:9191.
 
 ### Development
+
 #### Install on Mac
 
-1. Create virtualenv
+1. Create a virtualenv
 2. Install all needed dev libraries:
+
 ```commandline
-brew install mysql-connector-c
-export PATH="/usr/local/opt/mysql-client/bin:$PATH"
-brew install Libxmlsec1
-pip install -r requirements.txt
-brew install node
-brew install yarn
-change default config to add SQLLite and change bind IP address
-export FLASK_APP=run.py
+brew install mysql-client libxmlsec1 pkg-config node
+export PATH="$(brew --prefix mysql-client)/bin:$PATH"
+pip install -r requirements-dev.txt
+export FLASK_APP=powerdnsadmin/__init__.py
+export SQLALCHEMY_DATABASE_URI="sqlite:///$PWD/pdns.db"
+corepack enable
+YARN_NODE_LINKER=node-modules yarn install --immutable
+ln -s ../../node_modules powerdnsadmin/static/node_modules
 flask db upgrade
-yarn install
+flask assets build
+python run.py
 ```
 
+The database must be configured explicitly; the application no longer falls back to SQLite.
 
 ## Screenshots
-![dashboard](https://user-images.githubusercontent.com/6447444/44068603-0d2d81f6-9fa5-11e8-83af-14e2ad79e370.png)
 
-## LICENSE
-MIT. See [LICENSE](https://github.com/PowerDNS-Admin/PowerDNS-Admin/blob/master/LICENSE)
+![dashboard](docs/screenshots/dashboard.png)
 
+## Support
+
+For assistance, please see our [Support Guide](.github/SUPPORT.md) or join our [Discord Server](https://discord.powerdnsadmin.org).
+
+## Security
+
+Please refer to our [Security Policy](SECURITY.md) for information on reporting security vulnerabilities.
+
+## Contributing
+
+We welcome contributions to PowerDNS-Admin. Please see our [Contribution Guide](docs/CONTRIBUTING.md) for more information.
+
+## Code of Conduct
+
+We are committed to providing a welcoming and inclusive environment for everyone. Please review our [Code of Conduct](docs/CODE_OF_CONDUCT.md) for our community standards.
+
+## License
+
+PowerDNS-Admin is released under the MIT License. For more information, please see the [full license](LICENSE).

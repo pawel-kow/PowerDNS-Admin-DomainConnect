@@ -1,56 +1,90 @@
+---
+name: 'Docker Image'
+
 on:
+  workflow_dispatch:
   push:
     branches:
+      - 'dev'
       - 'master'
     tags:
       - 'v*.*.*'
+    paths-ignore:
+      - .github/**
+      - deploy/**
+      - docker/test/**
+      - docs/**
+      - .dockerignore
+      - .gitattributes
+      - .gitignore
+      - .whitesource
+      - .yarnrc
+      - LICENSE
+      - README.md
+      - SECURITY.md
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-image-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-push-docker-image:
-    name: Build Docker image and push to repositories
+    name: Build Docker Image
+    if: github.repository == 'PowerDNS-Admin/PowerDNS-Admin'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v2
+      - name: Repository Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
-      - name: Docker meta
+      - name: Validate CalVer release tag
+        if: github.ref_type == 'tag'
+        run: >-
+          python3 .github/scripts/validate-release-version.py
+          "${{ github.ref_name }}"
+
+      - name: Docker Image Metadata
         id: meta
-        uses: docker/metadata-action@v3
+        uses: docker/metadata-action@v6
         with:
-          images: |
-            ngoduykhanh/powerdns-admin
+          images: powerdnsadmin/pda-legacy
           tags: |
+            type=ref,event=branch
             type=ref,event=tag
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
+            type=match,pattern=^v(\d{4}\.(?:0[1-9]|1[0-2])\.[1-9]\d*)$,group=1
+            type=match,pattern=^v(\d{4}\.(?:0[1-9]|1[0-2]))\.[1-9]\d*$,group=1
+            type=raw,value=${{ github.ref_name }},enable=${{ github.event_name == 'workflow_dispatch' }}
 
-      - name: Set up Docker Buildx
+      - name: QEMU Setup
+        uses: docker/setup-qemu-action@v4
+
+      - name: Docker Buildx Setup
         id: buildx
-        uses: docker/setup-buildx-action@v1
+        uses: docker/setup-buildx-action@v4
 
-      - name: Login to DockerHub
-        uses: docker/login-action@v1
+      - name: Docker Hub Authentication
+        uses: docker/login-action@v4
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME_V2 }}
+          password: ${{ secrets.DOCKERHUB_TOKEN_V2 }}
 
-      - name: Build latest image
-        uses: docker/build-push-action@v2
-        if: github.ref == 'refs/heads/master'
+      - name: Docker Image Build and Push
+        uses: docker/build-push-action@v7
         with:
+          platforms: linux/amd64,linux/arm64
           context: ./
-          file: ./docker/Dockerfile
-          push: true
-          tags: ngoduykhanh/powerdns-admin:latest
-
-      - name: Build release image
-        uses: docker/build-push-action@v2
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-        with:
-          context: ./
-          file: ./docker/Dockerfile
+          file: ./docker/common/Dockerfile.app
+          build-args: |
+            DOCKER_SCENARIO=production
+            INSTALL_TEST_DEPENDENCIES=0
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

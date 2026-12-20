@@ -1,123 +1,88 @@
 {% extends "base.html" %}
 {% set active_page = "admin_dc_template" %}
+{% set page_title = 'Domain Connect Templates' %}
 {% block title %}<title>Templates - {{ SITE_NAME }}</title>{% endblock %}
 
-{% block dashboard_stat %}
-<!-- Content Header (Page header) -->
-<section class="content-header">
-  <h1>
-    Templates
-    <small>List</small>
-  </h1>
-  <ol class="breadcrumb">
-    <li><a href="{{ url_for('dashboard.dashboard') }}"><i
-            class="fa fa-dashboard"></i> Home</a></li>
-    <li><a href="{{ url_for('domainconnect.templates') }}"><i class="fa fa-puzzle-piece"></i> Domain Connect Templates</a></li>
-    <li class="active">List</li>
-  </ol>
-</section>
-{% endblock %}
 {% block content %}
-<!-- Main content -->
-<section class="content">
-  {% with errors = get_flashed_messages(category_filter=["error"]) %} {% if errors %}
-  <div class="row">
-    <div class="col-md-12">
-      <div class="alert alert-danger alert-dismissible">
-        <button type="button" class="close" data-dismiss="alert" aria-hidden="true">&times;</button>
-        <h4>
-          <i class="icon fa fa-ban"></i> Error!
-        </h4>
-        <div class="alert-message block-message error">
-          <a class="close" href="#">x</a>
-          <ul>
-            {%- for msg in errors %}
-            <li>{{ msg }}</li> {% endfor -%}
-          </ul>
+    <section class="content">
+        <div class="container-fluid">
+            {% with errors = get_flashed_messages(category_filter=["error"]) %}
+                {% if errors %}
+                    <div class="row">
+                        <div class="col-12">
+                            <div class="alert alert-danger alert-dismissible">
+                                <button type="button" class="btn-close" data-bs-dismiss="alert"
+                                        aria-label="Close"></button>
+                                <h4>
+                                    <i class="fa-solid fa-ban"></i> Error!
+                                </h4>
+                                <div class="alert-message block-message error">
+                                    <ul>
+                                        {%- for msg in errors %}
+                                            <li>{{ msg }}</li>
+                                        {% endfor -%}
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                {% endif %}
+            {% endwith %}
+
+            <div class="card card-outline card-primary shadow">
+                <div class="card-header">
+                    <h3 class="card-title">Templates</h3>
+                    <div class="card-tools">
+                        <a href="{{ url_for('domainconnect.template_new') }}" class="btn btn-primary">
+                            <i class="fa-solid fa-plus"></i> Create Domain Connect Template
+                        </a>
+                    </div>
+                </div>
+                <div class="card-body table-responsive">
+                    <table id="tbl_template_list" class="table table-bordered table-striped table-hover table-sm">
+                        <thead>
+                        <tr>
+                            <th>ProviderId</th>
+                            <th>ServiceId</th>
+                            <th># Records</th>
+                            <th style="width: 20%">Action</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        {% for template in templates %}
+                            {% set edit_url = url_for('domainconnect.template_edit', provider_id=template.providerId, service_id=template.serviceId) %}
+                            <tr>
+                                <td>{{ template.providerId }}</td>
+                                <td>{{ template.serviceId }}</td>
+                                <td>{{ template.template.records|count }}</td>
+                                <td>
+                                    {% if current_user.role.name in ['Administrator', 'Operator'] or can_access_domain(template.providerId) %}
+                                        <a href="{{ edit_url }}" class="btn btn-sm btn-warning">
+                                            <i class="fa-solid fa-edit"></i>&nbsp;Edit
+                                        </a>
+                                        <button type="button" class="btn btn-sm btn-danger button_delete"
+                                                id="{{ template.fileName }}">
+                                            <i class="fa-solid fa-trash"></i>&nbsp;Delete
+                                        </button>
+                                    {% else %}
+                                        <a href="{{ edit_url }}" class="btn btn-sm btn-primary">
+                                            <i class="fa-solid fa-info"></i>&nbsp;View
+                                        </a>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
-      </div>
-    </div>
-  </div>
-  {% endif %} {% endwith %}
-  <div class="row">
-    <div class="col-xs-12">
-      <div class="box">
-        <div class="box-header">
-          <h3 class="box-title">Domain Connect Templates</h3>
-        </div>
-        <div class="box-body">
-          <a href="{{ url_for('domainconnect.template_new') }}">
-            <button type="button" class="btn btn-flat btn-primary pull-left">
-              Create Domain Connect Template&nbsp;<i class="fa fa-plus"></i>
-            </button>
-          </a>
-        </div>
-        <div class="box-body">
-          <table id="tbl_template_list" class="table table-bordered table-striped">
-            <thead>
-              <tr>
-                <th>ProviderId</th>
-                <th>ServiceId</th>
-                <th># Records</th>
-                <th width="20%">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for template in templates %}
-              <tr>
-                <td>
-                  {{ template.providerId }}
-                </td>
-                <td>
-                  {{ template.serviceId }}
-                </td>
-                <td>
-                  {{ template.template.records|count }}
-                </td>
-                <td>
-                  {% if current_user.role.name in ['Administrator', 'Operator'] or can_access_domain(template.providerId) %}
-                  <a href="{{ url_for('domainconnect.template_edit', provider_id=template.providerId, service_id=template.serviceId) }}">
-                    <button type="button" class="btn btn-flat btn-warning button_edit" id="btn_edit">
-                      Edit&nbsp;<i class="fa fa-edit"></i>
-                    </button>
-                  </a>
-                  <button type="button" class="btn btn-flat btn-danger button_delete" id="{{template.fileName}}">
-                    Delete&nbsp;<i class="fa fa-trash"></i>
-                  </button>
-                  {% else %}
-                    <a href="{{ url_for('domainconnect.template_edit', provider_id=template.providerId, service_id=template.serviceId) }}">
-                      <button type="button" class="btn btn-flat btn-primary history-info-button" id="btn_view">
-                        View&nbsp;<i class="fa fa-info"></i>
-                      </button>
-                    </a>
-                  {% endif %}
-                </td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-        <!-- /.box-body -->
-      </div>
-      <!-- /.box -->
-    </div>
-    <!-- /.col -->
-  </div>
-  <!-- /.row -->
-</section>
-<!-- /.content -->
+    </section>
 {% endblock %}
 {% block extrascripts %}
 <script>
-  // set up history data table
-  $("#tbl_template_list").DataTable({
-    "paging": true,
-    "lengthChange": true,
-    "searching": true,
-    "ordering": true,
-    "info": false,
-    "autoWidth": false
-  });
+  // set up template data table
+  initDataTable("#tbl_template_list", {"info": false});
   // handle delete button
   $(document.body).on("click", ".button_delete", function (e) {
     var template = $(this).prop('id');
