@@ -5,6 +5,8 @@ allow:
   - auth.docker.io
   - production.cloudflare.docker.com
   - production.cloudfront.docker.com
+  # Alpine packages, for building the pre-merge image in migration tests
+  - dl-cdn.alpinelinux.org
   # Yarn 4, downloaded by corepack
   - repo.yarnpkg.com
   # Logo on the login page and the public template editor
