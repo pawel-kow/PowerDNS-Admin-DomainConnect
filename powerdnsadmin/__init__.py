@@ -14,6 +14,7 @@ def create_app(config=None):
     app = Flask(__name__)
     # Keep the author's key order in Domain Connect templates.
     app.json.sort_keys = False
+    app.jinja_env.policies['json.dumps_kwargs'] = {'sort_keys': False}
 
     # Read log level from environment variable
     log_level_name = os.environ.get('PDNS_ADMIN_LOG_LEVEL', 'WARNING')

@@ -97,6 +97,20 @@ def test_template_discovery_keeps_key_order(client, template_folder):
     assert list(json.loads(response.data)) == list(TEMPLATE)
 
 
+def test_template_editor_keeps_key_order(app, client, template_folder):
+    login(app, client)
+    page = client.get(
+        f'/dc/admin/templates/providers/{PROVIDER}/services/{SERVICE}')
+
+    assert page.status_code == 200
+    embedded = re.search(r"JSON\.parse\('(\{.*\})'\), null, 2",
+                         page.get_data(as_text=True))[1]
+    template = json.loads(embedded)
+    assert list(template) == list(TEMPLATE)
+    assert [list(r) for r in template['records']] == [
+        list(r) for r in TEMPLATE['records']]
+
+
 def test_apply_requires_login(client, template_folder):
     response = client.get(APPLY_URL)
     assert response.status_code == 302
