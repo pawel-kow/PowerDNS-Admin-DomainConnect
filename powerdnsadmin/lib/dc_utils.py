@@ -142,8 +142,8 @@ def apply_dc_template_to_zone(domain_name, dc_output, provider_id,
                     f'and host {host}',
                 detail = json.dumps({
                         'domain': domain_name,
-                        'add_rrests': result['data'][0]['rrsets'],
-                        'del_rrests': result['data'][1]['rrsets']
+                        'add_rrsets': result['data'][0]['rrsets'],
+                        'del_rrsets': result['data'][1]['rrsets']
                     }),
                 created_by=username,
                 domain_id=domain_id)

@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% set active_page = "server_configuration" %}
+{% set page_title = 'Server Configuration' %}
+{% block title %}<title>Server Configuration - {{ SITE_NAME }}</title>{% endblock %}
+
+
+{% block content %}
+    <section class="content">
+        <div class="container-fluid">
+            <div class="row">
+                <div class="col-12">
+                    <div class="card card-outline card-primary shadow">
+                        <div class="card-header">
+                            <h3 class="card-title">Server Configuration</h3>
+                        </div>
+                        <!-- /.card-header -->
+                        <div class="card-body table-responsive">
+                            <table id="tbl_configuration" class="table table-bordered table-striped table-hover table-sm">
+                                <thead>
+                                <tr>
+                                    <th>Configuration</th>
+                                    <th>Value</th>
+                                </tr>
+                                </thead>
+                                <tbody>
+                                {% for config in configs %}
+                                    <tr class="odd gradeX">
+                                        <td>
+                                            <a href="https://doc.powerdns.com/authoritative/search.html?q={{ config['name'] }}"
+                                               target="_blank" class="btn btn-primary" title="Search Documentation">
+                                                <i class="fa-solid fa-search"></i>&nbsp;{{ config['name'] }}
+                                            </a>
+                                        </td>
+                                        <td>
+                                            {{ config['value'] }}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        <!-- /.card-body -->
+                    </div>
+                    <!-- /.card -->
+                </div>
+                <!-- /.col -->
+            </div>
+            <!-- /.row -->
+        </div>
+        <!-- /.container-fluid -->
+    </section>
+{% endblock %}
+
+{% block extrascripts %}
+    <script>
+        // Initialize DataTables
+        initDataTable("#tbl_configuration");
+    </script>
+{% endblock %}

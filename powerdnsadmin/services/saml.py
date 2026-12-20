@@ -72,16 +72,24 @@ class SAML(object):
     def prepare_flask_request(self, request):
         # If server is behind proxys or balancers use the HTTP_X_FORWARDED fields
         url_data = urlparse(request.url)
+        proto = request.headers.get('HTTP_X_FORWARDED_PROTO', request.scheme)
         return {
-            'https': 'on' if request.scheme == 'https' else 'off',
+            'https': 'on' if proto == 'https' else 'off',
             'http_host': request.host,
             'server_port': url_data.port,
             'script_name': request.path,
             'get_data': request.args.copy(),
             'post_data': request.form.copy(),
-            # Uncomment if using ADFS as IdP, https://github.com/onelogin/python-saml/pull/144
-            'lowercase_urlencoding': True,
-            'query_string': request.query_string
+            # Validate HTTP-Redirect signatures against the exact encoded query
+            # sent by the IdP. Re-encoding parsed values can change otherwise
+            # equivalent percent escapes and invalidate a correct signature.
+            'validate_signature_from_qs': True,
+            # Some AD FS installations require lowercase percent escapes on
+            # outbound signed Redirect requests. This does not affect inbound
+            # validation because query_string preserves the received bytes.
+            'lowercase_urlencoding': current_app.config.get(
+                'SAML_LOWERCASE_URLENCODING', False),
+            'query_string': request.query_string.decode('ascii')
         }
 
     def init_saml_auth(self, req):
@@ -163,7 +171,8 @@ class SAML(object):
             'signatureAlgorithm'] = 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256'
         settings['security']['wantAssertionsEncrypted'] = current_app.config.get(
             'SAML_ASSERTION_ENCRYPTED', True)
-        settings['security']['wantAttributeStatement'] = True
+        settings['security']['wantAttributeStatement'] = current_app.config.get(
+            'SAML_WANT_ATTRIBUTE_STATEMENT', True)
         settings['security']['wantNameId'] = True
         settings['security']['authnRequestsSigned'] = current_app.config[
             'SAML_SIGN_REQUEST']

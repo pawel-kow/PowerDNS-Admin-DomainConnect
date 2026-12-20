@@ -1,37 +1,10 @@
-{% extends "base.html" %}
-{% block title %}<title>PowerDNS-Admin - 403 Error</title>{% endblock %}
+{% extends "errors/base.html" %}
+{% block title %}<title>HTTP 403 Error - {{ SITE_NAME }}</title>{% endblock %}
 
-{% block dashboard_stat %}
-    <!-- Content Header (Page header) -->
-    <section class="content-header">
-      <h1>
-        403
-        <small>Error</small>
-      </h1>
-      <ol class="breadcrumb">
-        <li><a href="{{ url_for('dashboard.dashboard') }}"><i class="fa fa-dashboard"></i>Home</a></li>
-        <li>403</li>
-      </ol>
-    </section>
-{% endblock %}
-
-{% block content %}
-<!-- Main content -->
-<section class="content">
-    <div class="error-page">
-        <h2 class="headline text-yellow">403</h2>
-        <div class="error-content">
-            <h3>
-                <i class="fa fa-warning text-yellow"></i> Oops! Access denied
-            </h3>
-            <p>
-                You don't have permission to access this page
-                You may <a href="{{ url_for('dashboard.dashboard') }}">return to the dashboard</a>.
-            </p>
-        </div>
-        <!-- /.error-content -->
-    </div>
-    <!-- /.error-page -->
-</section>
-<!-- /.content -->
+{% block error_body %}
+    <div class="display-1 fw-bold text-warning lh-1 mb-3">403</div>
+    <h1 class="h3 mb-3">Oops! Access denied.</h1>
+    <p class="text-secondary mb-4">
+        You don't have permission to access this page. Meanwhile, you may return home.
+    </p>
 {% endblock %}

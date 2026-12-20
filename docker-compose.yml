@@ -5,13 +5,20 @@ services:
     image: powerdns-admin-dc
     build:
       context: .
-      dockerfile: docker/Dockerfile
+      dockerfile: docker/common/Dockerfile.app
+      args:
+        DOCKER_SCENARIO: production
     container_name: powerdns_admin
     logging:
       driver: json-file
       options:
         max-size: 50m
+    # Matches the owner of ../Templates set up by prepare_system_ubuntu.sh
+    user: "1001:1001"
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=0
     environment:
+      - FLASK_CONF=/app/configs/docker_config.py
       - SQLALCHEMY_DATABASE_URI=mysql://${MARIADB_USER}:${MARIADB_PASSWORD}@mysql/${MARIADB_DATABASE}
       - GUNICORN_TIMEOUT=60
       - GUNICORN_WORKERS=2

@@ -3,222 +3,196 @@
 {% else %}
     {% extends "base.html" %}
 {% endif %}
-{% set active_page = "admin_domain_template" %}
-{% block title %}<title xmlns="http://www.w3.org/1999/html">Edit Template - {{ SITE_NAME }}</title>{% endblock %}
-
-{% block dashboard_stat %}
-{% if free_base_template == False %}
-<section class="content-header">
-    <h1>
-        Edit Domain Connect template <small>{{ template.providerId }} / {{ template.serviceId }}</small>
-    </h1>
-    <ol class="breadcrumb">
-        <li><a href="{{ url_for('dashboard.dashboard') }}"><i
-                class="fa fa-dashboard"></i> Home</a></li>
-        <li><a href="{{ url_for('domainconnect.templates') }}"><i class="fa fa-puzzle-piece"></i> Domain Connect Templates</a></li>
-        <li>{{ template.providerId }}</li>
-        <li class="active">{{ template.serviceId }}</li>
-    </ol>
-</section>
-{% endif %}
-{% endblock %}
+{% set active_page = "admin_dc_template" %}
+{% set page_title = 'Edit Domain Connect Template' %}
+{% set breadcrumb_items = [{'label': 'Domain Connect Templates', 'url': url_for('domainconnect.templates')}] %}
+{% block title %}<title>Edit Template - {{ SITE_NAME }}</title>{% endblock %}
 
 {% block content %}
-<section class="content">
-    <div class="row">
-        <div class="col-xs-12">
-            <div class="box">
-                <div class="box-header">
+    <section class="content">
+        <div class="container-fluid">
+            <div class="card card-outline card-primary shadow mb-3">
+                <div class="card-header">
+                    <h3 class="card-title">Template for {{ template.providerId }} / {{ template.serviceId }}</h3>
+                    <div class="card-tools">
+                        {% if free_base_template == False and (new or can_access_domain(template.providerId)) %}
+                            <button type="button" class="btn btn-primary button_apply_changes"
+                                    id="{{ template.providerId }}.{{ template.serviceId }}">
+                                <i class="fa-solid fa-floppy-disk"></i>&nbsp;Apply Changes
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="card-body">
                     {% if apply_state_saved_at %}
-                    <p class="text-muted"><small><i class="fa fa-clock-o"></i> Saved at: {{ apply_state_saved_at }}</small></p>
+                        <p class="text-body-secondary small">
+                            <i class="fa-regular fa-clock"></i> Saved at: {{ apply_state_saved_at }}
+                        </p>
                     {% endif %}
-                    <h3 class="box-title">Template for {{ template.providerId }} / {{ template.serviceId}}</h3>
-                </div>
-                {% if free_base_template == False %}
-                <div class="box-body">
-                    {% if new or can_access_domain(template.providerId)%}
-                    <button type="button" class="btn btn-flat btn-primary pull-right button_apply_changes" id="{{ template.providerId }}.{{ template.serviceId }}">
-                        Apply Changes&nbsp;<i class="fa fa-floppy-o"></i>
-                    </button>
-                    {% else %}
-                    &nbsp;
-                    {% endif %}
-                </div>
-                {% endif %}
-                <div class="box-body">
                     <div id="jsoneditor"></div>
                 </div>
             </div>
-        </div>
-    </div>
-    <div class="row">
-        <div class="col-xs-12">
-            <div class="box">
-                <div class="box-header">
-                    <h3 class="box-title">Variables</h3>
-                </div>
-                {% if templateerror %}
-                    <!-- Error Alert -->
-                    <div class="alert alert-danger show">
-                        <strong>Error!</strong> Error parsing template variables: {{ templateerror }}
-                    </div>
-                {% endif %}
 
-                <div class="box-body">
-                    <button type="button" class="btn btn-flat btn-primary pull-right button_reload_params">
-                        Check&nbsp;template<i class="fa fa-floppy-o"></i>
-                    </button>
-                </div>
-                <div class="box-body">
-                    <select id="test_selection" class="pull-right col-xs-2">
-                        <option value="<clear>">-----</option>
-                    </select>
-                </div>
-                {% if error %}
-                    <!-- Error Alert -->
-                    <div class="alert alert-danger show" id="tbl_records_and_errors">
-                        <strong>Error!</strong> A problem has been occurred while submitting your data: {{ error }}
+            <div class="card card-outline card-primary shadow">
+                <div class="card-header">
+                    <h3 class="card-title">Variables</h3>
+                    <div class="card-tools">
+                        <button type="button" class="btn btn-primary button_reload_params">
+                            <i class="fa-solid fa-check"></i>&nbsp;Check template
+                        </button>
                     </div>
-                {% endif %}
-
-                <form id="variable_post" method="POST">
-                    <input type="hidden" name="_template" id="variable_post_template"/>
-                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
-                    <input type="hidden" name="_test_template" id="variable_test_template" value="false"/>
-                    <input type="hidden" name="_testdata" id="variable_post_testdata" value='{{ testdata | default({}) | tojson }}'/>
-                    <div class="box-body">
-                        <div class="box-header">
-                            <h4>Apply request parameters:</h4>
+                </div>
+                <div class="card-body">
+                    {% if templateerror %}
+                        <div class="alert alert-danger" role="alert">
+                            <strong>Error!</strong> Error parsing template variables: {{ templateerror }}
                         </div>
-                        <div class="row variable-input">
-                            <label class="col-xs-2" for="param_domain">
-                                Domain:
-                            </label>
-                            <div>
-                                <input type="text" id="param_domain" name="domain" class="input col-xs-9 param-input" value="{{ params['domain'] }}"/>
+                    {% endif %}
+
+                    <div class="row mb-3 justify-content-end">
+                        <label class="col-auto col-form-label" for="test_selection">Saved test:</label>
+                        <div class="col-md-3">
+                            <select id="test_selection" class="form-select">
+                                <option value="<clear>">-----</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    {% if error %}
+                        <div class="alert alert-danger" role="alert" id="tbl_records_and_errors">
+                            <strong>Error!</strong> A problem has been occurred while submitting your data: {{ error }}
+                        </div>
+                    {% endif %}
+
+                    <form id="variable_post" method="POST">
+                        <input type="hidden" name="_template" id="variable_post_template"/>
+                        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"/>
+                        <input type="hidden" name="_test_template" id="variable_test_template" value="false"/>
+                        <input type="hidden" name="_testdata" id="variable_post_testdata" value='{{ testdata | default({}) | tojson }}'/>
+
+                        <h4>Apply request parameters:</h4>
+                        <div class="row mb-2 variable-input">
+                            <label class="col-md-2 col-form-label" for="param_domain">Domain:</label>
+                            <div class="col-md-10">
+                                <input type="text" id="param_domain" name="domain" class="form-control param-input"
+                                       value="{{ params['domain'] }}"/>
                             </div>
                         </div>
-                        <div class="row variable-input">
-                            <label class="col-xs-2" for="param_host">
-                                Host:
-                            </label>
-                            <div>
-                                <input type="text" id="param_host" name="host" class="input col-xs-9 param-input" value="{{ params['host'] }}"/>
+                        <div class="row mb-2 variable-input">
+                            <label class="col-md-2 col-form-label" for="param_host">Host:</label>
+                            <div class="col-md-10">
+                                <input type="text" id="param_host" name="host" class="form-control param-input"
+                                       value="{{ params['host'] }}"/>
                             </div>
                         </div>
                         {% if groups %}
-                                <h5>Groups:</h5>
-                                {% for g in groups %}
-                                    <div class="row">
-                                        <label class="col-xs-2" for="group-{{ g }}">{{ g }}</label>
-                                        <div>
-                                            <input type="checkbox" class="input col-xs-1 group-checkbox param-input-cbx" id="group-{{ g }}" name="group" value="{{ g }}" {% if g in group_values %}checked{% endif %} >
-                                        </div>
-                                    </div>
-                                {% endfor %}
+                            <h5>Groups:</h5>
+                            {% for g in groups %}
+                                <div class="form-check">
+                                    <input type="checkbox" class="form-check-input group-checkbox param-input-cbx"
+                                           id="group-{{ g }}" name="group" value="{{ g }}"
+                                           {% if g in group_values %}checked{% endif %}>
+                                    <label class="form-check-label" for="group-{{ g }}">{{ g }}</label>
+                                </div>
+                            {% endfor %}
                         {% endif %}
-                    </div>
-                    <div class="box-body">
-                        <div class="box-header">
-                            <h4>Template variables:</h4>
-                        </div>
+
+                        <h4 class="mt-3">Template variables:</h4>
                         {% for k, v in params.items() %}
                             {% if k not in ['domain', 'host', 'group'] %}
-                                <div class="row variable-input"
+                                <div class="row mb-2 variable-input"
                                     {% for gk, gv in group_variables.items() %}
                                         {% if k in gv %}
                                             data-group-{{ gk }}="{% if gk in group_values %}true{% else %}false{% endif %}"
                                         {% endif %}
                                     {% endfor %}
                                 >
-                                    <label class="col-xs-2" for="param_{{ k }}">
-                                        {{ k }}
-                                    </label>
-                                    <div>
-                                        <input type="text" id="param_{{ k }}" name="{{ k }}" class="input col-xs-9 param-input" value="{{ v if v is not none else '' }}"/>
+                                    <label class="col-md-2 col-form-label" for="param_{{ k }}">{{ k }}</label>
+                                    <div class="col-md-10">
+                                        <input type="text" id="param_{{ k }}" name="{{ k }}"
+                                               class="form-control param-input"
+                                               value="{{ v if v is not none else '' }}"/>
                                     </div>
                                 </div>
                             {% endif %}
                         {% endfor %}
-                    </div>
-                    <div class="box-body">
-                        <button type="button" class="btn btn-flat btn-primary pull-right button_submit_params">
-                            Test&nbsp;apply&nbsp;template&nbsp;<i class="fa fa-floppy-o"></i>
-                        </button>
-                    </div>
-                </form>
-                {% if records %}
-                <div class="box-body" id="tbl_records_and_errors">
-                    <table id="tbl_records" class="table table-bordered table-striped">
-                        <thead>
-                            <tr>
-                                <th>Name</th>
-                                <th>Type</th>
-                                <th>TTL</th>
-                                <th>Data</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                                {% for record in records %}
-                                <tr class="odd row_record">
-                                    <td>
-                                        {{ record.name | pretty_domain_name }}
-                                    </td>
-                                    <td>
-                                        {{ record.type }}
-                                    </td>
-                                    <td>
-                                        {{ record.ttl }}
-                                    </td>
-                                    <td>
-                                        {{ record.data | pretty_domain_name }}
-                                    </td>
-                                </tr>
-                                {% endfor %}
-                        </tbody>
-                    </table>
-                    <div class="box-body">
-                        <div class="col col-xs-6">&nbsp;</div>
-                        <input type="text" id="save_test_name" class="input col-xs-2">
-                        <div class="col col-xs-1">&nbsp;</div>
-                        <button type="button" id="save_test_btn" class="btn btn-flat btn-primary col-xs-2">
-                            Save&nbsp;<i class="fa fa-floppy-o"></i>
-                        </button>
-                        <button type="button" id="delete_test_btn" class="btn btn-flat btn-danger col-xs-1" style="display:none">
-                            <i class="fa fa-trash"></i>
-                        </button>
-                    </div>
-                </div>
-                {% endif %}
-                {% if apply_state_token %}
-                {% set _host_part = (params.host if params.host else "@") %}
-                {% set test_label = "Test " ~ template.providerId ~ "/" ~ template.serviceId ~ " " ~ (params.domain | default('', true)) ~ "/" ~ _host_part %}
-                <div class="box-body" >
-                    <a href="#" id="test-state-link">{{ test_label }}</a>
-                    <button type="button" class="btn btn-xs btn-default" id="copy-link-btn"
-                            title="Copy as rich link (Word, Confluence, Notion, GitHub)">
-                        <i class="fa fa-clipboard"></i> Copy link
-                    </button>
-                    <button type="button" class="btn btn-xs btn-default" id="copy-markdown-btn"
-                            title="Copy as Markdown link (GitHub)">
-                        <i class="fa fa-github"></i> Copy Markdown
-                    </button>
-                </div>
+                        <div class="text-end my-3">
+                            <button type="button" class="btn btn-primary button_submit_params">
+                                <i class="fa-solid fa-play"></i>&nbsp;Test apply template
+                            </button>
+                        </div>
+                    </form>
+
+                    {% if records %}
+                        <div id="tbl_records_and_errors">
+                            <div class="table-responsive">
+                                <table id="tbl_records" class="table table-bordered table-striped table-hover table-sm">
+                                    <thead>
+                                    <tr>
+                                        <th>Name</th>
+                                        <th>Type</th>
+                                        <th>TTL</th>
+                                        <th>Data</th>
+                                    </tr>
+                                    </thead>
+                                    <tbody>
+                                    {% for record in records %}
+                                        <tr class="row_record">
+                                            <td>{{ record.name | pretty_domain_name }}</td>
+                                            <td>{{ record.type }}</td>
+                                            <td>{{ record.ttl }}</td>
+                                            <td>{{ record.data | pretty_domain_name }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="row g-2 mb-3 justify-content-end">
+                                <div class="col-md-3">
+                                    <input type="text" id="save_test_name" class="form-control" aria-label="Test name"
+                                           placeholder="Test name">
+                                </div>
+                                <div class="col-auto">
+                                    <button type="button" id="save_test_btn" class="btn btn-primary">
+                                        Save&nbsp;<i class="fa-solid fa-floppy-disk"></i>
+                                    </button>
+                                    <button type="button" id="delete_test_btn" class="btn btn-danger"
+                                            aria-label="Delete test" style="display:none">
+                                        <i class="fa-solid fa-trash"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    {% endif %}
+                    {% if apply_state_token %}
+                        {% set _host_part = (params.host if params.host else "@") %}
+                        {% set test_label = "Test " ~ template.providerId ~ "/" ~ template.serviceId ~ " " ~ (params.domain | default('', true)) ~ "/" ~ _host_part %}
+                        <div>
+                            <a href="#" id="test-state-link">{{ test_label }}</a>
+                            <button type="button" class="btn btn-sm btn-secondary" id="copy-link-btn"
+                                    title="Copy as rich link (Word, Confluence, Notion, GitHub)">
+                                <i class="fa-regular fa-clipboard"></i> Copy link
+                            </button>
+                            <button type="button" class="btn btn-sm btn-secondary" id="copy-markdown-btn"
+                                    title="Copy as Markdown link (GitHub)">
+                                <i class="fa-brands fa-github"></i> Copy Markdown
+                            </button>
+                        </div>
                 <script>
                     window._testStateToken = '{{ apply_state_token }}';
                     window._testStateLabel = '{{ test_label | replace("'", "\\'") }}';
                     window._testStateUrl = '{{ url_for('domainconnect.free_template_edit', token=apply_state_token, _external=True) | replace("'", "\\'") }}';
                     window._updateTestdataTokenUrl = '{{ url_for('domainconnect.free_update_testdata_token') }}';
                 </script>
-                {% endif %}
+                    {% endif %}
+                </div>
             </div>
         </div>
-    </div>
-</section>
+    </section>
 {% endblock %}
 {% block extrascripts %}
 <script type="module">
-      import { createAjvValidator, JSONEditor } from '{{ url_for('static', filename='generated/vanilla-jsoneditor.js') }}'
+      {% assets "js_jsoneditor" %}import { createAjvValidator, JSONEditor } from '{{ ASSET_URL }}'{% endassets %}
 
       window.editor = null;
 
@@ -272,9 +246,7 @@
     // handle apply changes button
     $(document.body).on("click",".button_apply_changes", function() {
         if (nNew || nEditing) {
-            var modal = $("#modal_error");
-            modal.find('.modal-body p').text("Previous record not saved. Please save it before applying the changes.");
-            modal.modal('show');
+            showErrorModal("Previous record not saved. Please save it before applying the changes.");
             return;
         }
 
@@ -293,9 +265,9 @@
                 applyChanges( {'_csrf_token': '{{ csrf_token() }}', 'template': content},
                     '{{ url_for('domainconnect.template_save_new') }}', true);
             }
-            modal.modal('hide');
+            hideModal(modal);
         })
-        modal.modal('show');
+        showModal(modal);
     });
     $(document.body).on("click",".button_reload_params", function() {
         $("#variable_post_template").val(window.editor.get().text);
@@ -351,7 +323,7 @@
         var name = $("#save_test_name").val();
         var exists = (name in tests);
         var label = exists ? "Save" : "Add as test";
-        $("#save_test_btn").html(label + '&nbsp;<i class="fa fa-floppy-o"></i>');
+        $("#save_test_btn").html(label + '&nbsp;<i class="fa-solid fa-floppy-disk"></i>');
         $("#delete_test_btn").toggle(exists);
     }
     $(document.body).on("click", "#delete_test_btn", function(e) {
@@ -473,7 +445,7 @@
         });
         navigator.clipboard.write([item]).then(function(){
             var orig = $("#copy-link-btn").html();
-            $("#copy-link-btn").html('<i class="fa fa-check"></i> Copied!');
+            $("#copy-link-btn").html('<i class="fa-solid fa-check"></i> Copied!');
             setTimeout(function(){ $("#copy-link-btn").html(orig); }, 1500);
         });
     });
@@ -481,7 +453,7 @@
         var md = '[' + window._testStateLabel + '](' + window._testStateUrl + ')';
         navigator.clipboard.writeText(md).then(function(){
             var orig = $("#copy-markdown-btn").html();
-            $("#copy-markdown-btn").html('<i class="fa fa-check"></i> Copied!');
+            $("#copy-markdown-btn").html('<i class="fa-solid fa-check"></i> Copied!');
             setTimeout(function(){ $("#copy-markdown-btn").html(orig); }, 1500);
         });
     });
@@ -490,50 +462,21 @@
 </script>
 {% endblock %}
 {% block modals %}
-<div class="modal fade modal-warning" id="modal_delete">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <button type="button" class="close" data-dismiss="modal"
-                    aria-label="Close">
-                    <span aria-hidden="true">&times;</span>
-                </button>
-                <h4 class="modal-title">Confirmation</h4>
-            </div>
-            <div class="modal-body">
-                <p></p>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-flat btn-default pull-left" id="button_delete_cancel"
-                    data-dismiss="modal">Close</button>
-                <button type="button" class="btn btn-flat btn-danger" id="button_delete_confirm">Delete</button>
+    <div class="modal fade" id="modal_apply_changes" tabindex="-1" aria-labelledby="modal_apply_changes_label" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header text-bg-primary">
+                    <h4 class="modal-title" id="modal_apply_changes_label">Confirmation</h4>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p></p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                    <button type="button" class="btn btn-primary" id="button_apply_confirm">Apply</button>
+                </div>
             </div>
         </div>
-        <!-- /.modal-content -->
     </div>
-    <!-- /.modal-dialog -->
-</div>
-<div class="modal fade modal-primary" id="modal_apply_changes">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <button type="button" class="close" data-dismiss="modal"
-                    aria-label="Close">
-                    <span aria-hidden="true">&times;</span>
-                </button>
-                <h4 class="modal-title">Confirmation</h4>
-            </div>
-            <div class="modal-body">
-                <p></p>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-flat btn-default pull-left"
-                    data-dismiss="modal">Close</button>
-                <button type="button" class="btn btn-flat btn-primary" id="button_apply_confirm">Apply</button>
-            </div>
-        </div>
-        <!-- /.modal-content -->
-    </div>
-    <!-- /.modal-dialog -->
-</div>
 {% endblock %}

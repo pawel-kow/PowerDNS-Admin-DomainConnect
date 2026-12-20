@@ -2,13 +2,29 @@ import logging
 import re
 import json
 import requests
-import hashlib
 import ipaddress
+import idna
 
 from collections.abc import Iterable
-from distutils.version import StrictVersion
+from pathlib import Path
 from urllib.parse import urlparse
-from datetime import datetime, timedelta
+
+
+TRUE_STRINGS = frozenset({'1', 'true', 't', 'yes', 'y', 'on'})
+FALSE_STRINGS = frozenset({'0', 'false', 'f', 'no', 'n', 'off'})
+
+
+def parse_boolean(value):
+    """Return a boolean for a conventional string representation."""
+    if isinstance(value, bool):
+        return value
+
+    normalized = str(value).strip().lower()
+    if normalized in TRUE_STRINGS:
+        return True
+    if normalized in FALSE_STRINGS:
+        return False
+    raise ValueError(f'invalid truth value {value!r}')
 
 
 def auth_from_url(url):
@@ -122,7 +138,7 @@ def display_record_name(data):
     if record_name == domain_name:
         return '@'
     else:
-        return re.sub('\.{}$'.format(domain_name), '', record_name)
+        return re.sub(rf'\.{re.escape(domain_name)}$', '', record_name)
 
 
 def display_master_name(data):
@@ -131,6 +147,16 @@ def display_master_name(data):
     """
     matches = re.findall(r'\'(.+?)\'', data)
     return ", ".join(matches)
+
+
+def format_zone_type(data):
+    """Formats the given zone type for modern social standards."""
+    data = str(data).lower()
+    if data == 'master':
+        data = 'primary'
+    elif data == 'slave':
+        data = 'secondary'
+    return data.title()
 
 
 def display_time(amount, units='s', remove_seconds=True):
@@ -175,25 +201,8 @@ def display_time(amount, units='s', remove_seconds=True):
     return final_string
 
 
-def pdns_api_extended_uri(version):
-    """
-    Check the pdns version
-    """
-    if StrictVersion(version) >= StrictVersion('4.0.0'):
-        return "/api/v1"
-    else:
-        return ""
-
-
-def email_to_gravatar_url(email="", size=100):
-    """
-    AD doesn't necessarily have email
-    """
-    if email is None:
-        email = ""
-
-    hash_string = hashlib.md5(email.encode('utf-8')).hexdigest()
-    return "https://s.gravatar.com/avatar/{0}?s={1}".format(hash_string, size)
+def pdns_api_extended_uri():
+    return "api/v1"
 
 
 def display_setting_state(value):
@@ -229,29 +238,69 @@ def ensure_list(l):
     yield from l
 
 
-class customBoxes:
-    boxes = {
-        "reverse": (" ", " "),
-        "ip6arpa": ("ip6", "%.ip6.arpa"),
-        "inaddrarpa": ("in-addr", "%.in-addr.arpa")
-    }
-    order = ["reverse", "ip6arpa", "inaddrarpa"]
+def pretty_domain_name(domain_name):
+    # Add a debugging statement to print out the domain name
+    print("Received zone name:", domain_name)
 
-def pretty_domain_name(value):
-    """
-    Display domain name in original format.
-    If it is IDN domain (Punycode starts with xn--), do the
-    idna decoding.
-    Note that any part of the domain name can be individually punycoded
-    """
-    if isinstance(value, str):
-        if value.startswith('xn--') \
-        or value.find('.xn--') != -1:
+    # Check if the domain name is encoded using Punycode
+    if domain_name.endswith('.xn--'):
+        try:
+            # Decode the domain name using the idna library
+            domain_name = idna.decode(domain_name)
+        except Exception as e:
+            # If the decoding fails, raise an exception with more information
+            raise Exception('Cannot decode IDN zone: {}'.format(e))
+
+    # Return the "pretty" version of the zone name
+    return domain_name
+
+
+def to_idna(value, action):
+    splits = value.split('.')
+    result = []
+    if action == 'encode':
+        for split in splits:
             try:
-                return value.encode().decode('idna')
-            except:
-                raise Exception("Cannot decode IDN domain")
-        else:
-            return value
+                # Try encoding to idna
+                if not split.startswith('_') and not split.startswith('-'):
+                    result.append(idna.encode(split).decode())
+                else:
+                    result.append(split)
+            except idna.IDNAError:
+                result.append(split)
+    elif action == 'decode':
+        for split in splits:
+            if not split.startswith('_') and not split.startswith('--'):
+                result.append(idna.decode(split))
+            else:
+                result.append(split)
     else:
-        raise Exception("Require the Punycode in string format")
+        raise Exception('No valid action received')
+    return '.'.join(result)
+
+
+def format_datetime(value, format_str="%Y-%m-%d %I:%M %p"):
+    """Format a date time to (Default): YYYY-MM-DD HH:MM P"""
+    if value is None:
+        return ""
+    return value.strftime(format_str)
+
+
+def read_app_version(app_root_path):
+    """Return the release version from the package VERSION file.
+
+    The file lives inside the ``powerdnsadmin`` package so Docker images and
+    bare-metal installs resolve the same path from ``app.root_path``.
+    """
+    version_path = Path(app_root_path).resolve() / 'VERSION'
+    try:
+        version = version_path.read_text(encoding='utf-8').strip()
+    except OSError as exc:
+        raise RuntimeError(
+            f'Unable to read application version from {version_path}'
+        ) from exc
+
+    if not version:
+        raise RuntimeError(f'Application version file is empty: {version_path}')
+
+    return version

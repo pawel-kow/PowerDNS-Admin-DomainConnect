@@ -1,0 +1,210 @@
+import json
+import re
+from html import unescape
+
+import pytest
+import requests
+
+from powerdnsadmin.models.history import History
+from powerdnsadmin.models.setting import Setting
+
+ZONE = 'dc-example.org'
+PROVIDER = 'exampleprovider.test'
+SERVICE = 'website'
+TEMPLATE = {
+    'providerId': PROVIDER,
+    'providerName': 'Example Provider',
+    'serviceId': SERVICE,
+    'serviceName': 'Website',
+    'version': 1,
+    'description': 'Test template',
+    'records': [
+        {'type': 'A', 'host': '@', 'pointsTo': '%ip%', 'ttl': 600},
+        {'type': 'MX', 'host': '@', 'pointsTo': 'mail.example.net',
+         'priority': 10, 'ttl': 600},
+        {'type': 'SRV', 'service': '_sip', 'protocol': 'TLS', 'port': 443,
+         'weight': 20, 'priority': 10, 'name': 'voip',
+         'target': 'sip.example.net', 'ttl': 600},
+        {'type': 'TXT', 'host': '@', 'data': 'hello', 'ttl': 600},
+    ],
+}
+APPLY_URL = (f'/dc/sync/v2/domainTemplates/providers/{PROVIDER}'
+             f'/services/{SERVICE}/apply')
+FREE_EDITOR_URL = '/dc/free/templateedit'
+
+
+def csrf_token(response):
+    match = re.search(rb'name="_csrf_token" value="([^"]+)"', response.data)
+    assert match is not None, 'page is missing a CSRF token'
+    return match.group(1).decode()
+
+
+def login(app, client):
+    return client.post('/login', data={
+        'username': app.config['TEST_ADMIN_USER'],
+        'password': app.config['TEST_ADMIN_PASSWORD'],
+        'auth_method': 'LOCAL',
+        '_csrf_token': csrf_token(client.get('/login')),
+    })
+
+
+@pytest.fixture
+def template_folder(app, initial_data, tmp_path, monkeypatch):
+    (tmp_path / f'{PROVIDER}.{SERVICE}.json').write_text(json.dumps(TEMPLATE))
+    monkeypatch.setitem(app.config, 'DC_TEMPLATE_FOLDER', str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture
+def zone(app, client, initial_data, basic_auth_admin_headers):
+    """Create a zone and return a function that reads its live rrsets."""
+    with app.app_context():
+        api = (f"{Setting().get('pdns_api_url')}"
+               f'/api/v1/servers/localhost/zones/{ZONE}.')
+        headers = {'X-API-Key': Setting().get('pdns_api_key')}
+    response = client.post(
+        '/api/v1/pdnsadmin/zones', headers=basic_auth_admin_headers,
+        json={'name': f'{ZONE}.', 'kind': 'NATIVE',
+              'nameservers': ['ns1.example.org.']})
+    assert response.status_code == 201, response.data
+
+    def rrsets():
+        zone_data = requests.get(api, headers=headers, timeout=10).json()
+        return {(r['name'], r['type']): [x['content'] for x in r['records']]
+                for r in zone_data['rrsets']}
+
+    yield rrsets
+
+    response = client.delete(f'/api/v1/pdnsadmin/zones/{ZONE}.',
+                             headers=basic_auth_admin_headers)
+    assert response.status_code == 204, response.data
+
+
+def test_settings_discovery(client, zone):
+    response = client.get(f'/dc/v2/{ZONE}/settings')
+
+    assert response.status_code == 200
+    assert response.json['providerId'] == 'example.com'
+    assert response.json['urlSyncUX'].endswith('/dc/sync/')
+    assert client.get('/dc/v2/missing.example/settings').status_code == 404
+
+
+def test_template_discovery_keeps_key_order(client, template_folder):
+    response = client.get(
+        f'/dc/v2/domainTemplates/providers/{PROVIDER}/services/{SERVICE}')
+
+    assert response.status_code == 200
+    assert list(json.loads(response.data)) == list(TEMPLATE)
+
+
+def test_apply_requires_login(client, template_folder):
+    response = client.get(APPLY_URL)
+    assert response.status_code == 302
+    assert response.location.endswith('/login')
+
+
+def test_admin_template_pages_render(app, client, template_folder):
+    login(app, client)
+
+    for path, expected in (
+        ('/dc/admin/templates', PROVIDER),
+        (f'/dc/admin/templates/providers/{PROVIDER}/services/{SERVICE}',
+         'id="param_ip"'),
+        ('/dc/admin/templates/new', 'id="jsoneditor"'),
+        ('/admin/setting/basic', 'dc_template_folder'),
+    ):
+        response = client.get(path)
+        body = response.get_data(as_text=True)
+        assert response.status_code == 200, path
+        assert expected in body, path
+        # Navigation entry added by the Domain Connect integration
+        assert '<p>Domain Connect Templates</p>' in body, path
+
+
+def test_free_editor_creates_a_reusable_test_link(app, client,
+                                                  template_folder,
+                                                  monkeypatch):
+    monkeypatch.setitem(app.config, 'DC_APPLY_STATE_HMAC_KEY', '00' * 32)
+    page = client.get(FREE_EDITOR_URL)
+    assert page.status_code == 200
+
+    response = client.post(FREE_EDITOR_URL, data={
+        '_csrf_token': csrf_token(page),
+        '_template': json.dumps(TEMPLATE),
+        '_test_template': 'true',
+        '_testdata': '{}',
+        'domain': 'example.com',
+        'host': '',
+        'ip': '192.0.2.7',
+    })
+    body = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert '192.0.2.7' in body
+    assert '_sip._tls.voip' in body
+
+    token = unescape(re.search(r"_testStateToken = '([^']+)'", body)[1])
+    reopened = client.get(FREE_EDITOR_URL, query_string={'token': token})
+    assert '192.0.2.7' in reopened.get_data(as_text=True)
+    assert 'Saved at:' in reopened.get_data(as_text=True)
+
+    updated = client.post('/dc/free/update_testdata_token', json={
+        'token': token,
+        'testdata': {'tests': {}},
+        '_csrf_token': csrf_token(reopened),
+    })
+    assert updated.status_code == 200, updated.data
+    assert 'token=' in updated.json['url']
+
+
+def test_apply_redirects_to_login_and_back_with_parameters(app, client,
+                                                           template_folder):
+    url = f'{APPLY_URL}?domain={ZONE}&ip=192.0.2.8'
+    response = client.get(url)
+    assert response.status_code == 302
+    assert response.location.endswith('/login')
+
+    assert login(app, client).status_code == 302
+    assert client.get('/login').location.endswith(url)
+
+
+def test_apply_template_to_zone(app, client, template_folder, zone):
+    login(app, client)
+
+    preview = client.get(
+        f'{APPLY_URL}?domain={ZONE}&ip=192.0.2.8'
+        '&redirect_uri=https://service.test/done&state=abc')
+    body = preview.get_data(as_text=True)
+    assert preview.status_code == 200
+    assert 'Domain Connect error' not in body
+    assert '192.0.2.8' in body
+    assert (f'{ZONE}.', 'A') not in zone()
+
+    finalize = unescape(re.search(r'href="([^"]+apply-finalize[^"]+)"', body)[1])
+    result = client.get(finalize)
+    body = result.get_data(as_text=True)
+    assert result.status_code == 200
+    assert 'Domain Connect error' not in body
+    assert 'https://service.test/done?state=abc' in unescape(body)
+
+    records = zone()
+    assert records[(f'{ZONE}.', 'A')] == ['192.0.2.8']
+    assert records[(f'{ZONE}.', 'MX')] == ['10 mail.example.net.']
+    assert records[(f'{ZONE}.', 'TXT')] == ['"hello"']
+    assert records[(f'_sip._tls.voip.{ZONE}.', 'SRV')] == ['10 20 443 sip.example.net.']
+    assert records[(f'{ZONE}.', 'NS')] == ['ns1.example.org.']
+
+    # The history entry written by the apply must be renderable.
+    assert client.get('/admin/history').status_code == 200
+    table = client.get('/admin/history_table')
+    assert table.status_code == 200
+    assert 'Apply Domain Connect template' in table.get_data(as_text=True)
+    with app.app_context():
+        entry = History.query.filter(
+            History.msg.like('Apply Domain Connect template%')).one()
+        assert {'add_rrsets', 'del_rrsets'} <= json.loads(entry.detail).keys()
+
+
+def test_apply_to_unknown_zone_is_not_found(app, client, template_folder):
+    login(app, client)
+    assert client.get(
+        f'{APPLY_URL}?domain=missing.example&ip=192.0.2.8').status_code == 404
