@@ -25,6 +25,8 @@ flask db migrate -m "message"                      # new Alembic migration after
 
 `docker-compose.yml` in the root is the fork's full stack (app on port 8090, MariaDB, PowerDNS). It reads credentials from `.env` and mounts a checkout of the Domain-Connect/Templates repo from `../Templates` (`prepare_system_ubuntu.sh` creates that checkout and the expected uids/gids). The compose files under `docker/` are upstream's dev, test and browser-test environments, see `docs/running_tests.md`.
 
+The dev container (`.devcontainer/`) has its own Docker daemon (docker-in-docker) for running these stacks.
+
 Tests use pytest and all suites need the MySQL database from `configs/test.py`; smoke and integration also need a live PowerDNS, found through `PDNS_PROTO`, `PDNS_HOST`, `PDNS_PORT` and `PDNS_API_KEY`. The test fixtures drop the whole schema, so never point them at a real database. CI runs the three suites on pull requests.
 
 ```bash
