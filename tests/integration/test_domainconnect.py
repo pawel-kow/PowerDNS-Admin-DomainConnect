@@ -22,7 +22,7 @@ TEMPLATE = {
         {'type': 'A', 'host': '@', 'pointsTo': '%ip%', 'ttl': 600},
         {'type': 'MX', 'host': '@', 'pointsTo': 'mail.example.net',
          'priority': 10, 'ttl': 600},
-        {'type': 'SRV', 'service': '_sip', 'protocol': 'TLS', 'port': 443,
+        {'type': 'SRV', 'service': '_sip', 'protocol': '_tcp', 'port': 443,
          'weight': 20, 'priority': 10, 'name': 'voip',
          'target': 'sip.example.net', 'ttl': 600},
         {'type': 'TXT', 'host': '@', 'data': 'hello', 'ttl': 600},
@@ -154,7 +154,7 @@ def test_free_editor_creates_a_reusable_test_link(app, client,
     body = response.get_data(as_text=True)
     assert response.status_code == 200
     assert '192.0.2.7' in body
-    assert '_sip._tls.voip' in body
+    assert '_sip._tcp.voip' in body
 
     token = unescape(re.search(r"_testStateToken = '([^']+)'", body)[1])
     reopened = client.get(FREE_EDITOR_URL, query_string={'token': token})
@@ -204,7 +204,7 @@ def test_apply_template_to_zone(app, client, template_folder, zone):
     assert records[(f'{ZONE}.', 'A')] == ['192.0.2.8']
     assert records[(f'{ZONE}.', 'MX')] == ['10 mail.example.net.']
     assert records[(f'{ZONE}.', 'TXT')] == ['"hello"']
-    assert records[(f'_sip._tls.voip.{ZONE}.', 'SRV')] == ['10 20 443 sip.example.net.']
+    assert records[(f'_sip._tcp.voip.{ZONE}.', 'SRV')] == ['10 20 443 sip.example.net.']
     assert records[(f'{ZONE}.', 'NS')] == ['ns1.example.org.']
 
     # The history entry written by the apply must be renderable.

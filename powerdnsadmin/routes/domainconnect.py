@@ -32,9 +32,8 @@ from ..decorators import (
     is_json, can_access_domain
 )
 from flask_login import login_required
-from domainconnectzone import (
-    DomainConnect, InvalidTemplate, DomainConnectTemplates
-)
+from domainconnectzone import InvalidTemplate
+from domainconnectzone.v2 import DomainConnect, DomainConnectTemplates
 
 from flask_wtf.csrf import generate_csrf, validate_csrf
 import secrets
@@ -99,7 +98,7 @@ DEFAULT_TEMPLATE = {
         {
             "type": "MX",
             "host": "@",
-            "pointsTo": "1.1.1.2",
+            "pointsTo": "mail.mydomain.com",
             "priority": 0,
             "ttl": 3600
         },
@@ -113,7 +112,7 @@ DEFAULT_TEMPLATE = {
         {
             "type": "SRV",
             "service": "_sip",
-            "protocol": "_tls",
+            "protocol": "_tcp",
             "port": 443,
             "weight": 20,
             "priority": 10,
@@ -302,7 +301,7 @@ def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
     if not domain:
         abort(404)
 
-    group_ids, key, qs, sig = extract_domain_connect_params(params)
+    group_ids, query_string = extract_domain_connect_params(params)
 
     # Query domain's rrsets from PowerDNS API
     rrsets = Record().get_rrsets(domain.name)
@@ -313,20 +312,15 @@ def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
     dc_records = transform_records_to_dc_format(domain_name, records)
     current_app.logger.debug(f'transformed RRs: {dc_records}')
 
-    dc = DomainConnect(provider_id, service_id, Setting().get('dc_template_folder'),
-                       redir_template_records=redir_template_records)
+    dc = load_dc_template(provider_id, service_id)
     dc_error = None
     dc_apply_result = None
     try:
         dc_apply_result = dc.apply_template(dc_records, domain_name, host, params,
                                             group_ids=group_ids,
-                                            qs=qs, sig=sig, key=key, multi_aware=True)
+                                            query_string=query_string, multi_aware=True)
         current_app.logger.debug(f'template apply result: {dc_apply_result}')
-        dc_apply_result = (
-            transform_records_to_pdns_format(domain_name, dc_apply_result[0]),
-            transform_records_to_pdns_format(domain_name, dc_apply_result[1]),
-            transform_records_to_pdns_format(domain_name, dc_apply_result[2]),
-        )
+        dc_apply_result = apply_result_to_pdns_format(domain_name, dc_apply_result)
         current_app.logger.debug(f'template apply result after transform to pdns: {dc_apply_result}')
     except Exception as e:
         dc_error = f'[{type(e).__name__}] {e}'
@@ -350,27 +344,24 @@ def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
 
 
 def extract_domain_connect_params(params):
-    sig = None
-    key = None
-    group_ids = None
+    """Return the group ids and the query string of the apply request.
 
-    # extract DC params
-    if 'sig' in params:
-        sig = params['sig']
-    if 'key' in params:
-        key = params['key']
-    if 'groupId' in params:
-        group_ids = params['groupId'].split(',')
+    The query string is passed on as received, with ``sig`` and ``key``, so
+    that the library can verify the signature over it. Only ``_csrf``, which
+    the finalize link adds, is removed.
+    """
+    group_ids = params['groupId'].split(',') if params.get('groupId') else None
+    query_string = strip_query_param(request.query_string.decode('utf-8'), '_csrf')
+    return group_ids, query_string
 
-    qs = None
-    split = request.query_string.decode('ascii').split('&')
-    for param in split:
-        if not param.startswith('sig=') and not param.startswith('key=') and not param.startswith('_csrf='):
-            if not qs:
-                qs = param
-            else:
-                qs = qs + '&' + param
-    return group_ids, key, qs, sig
+
+def load_dc_template(provider_id, service_id):
+    try:
+        return DomainConnect(provider_id, service_id, Setting().get('dc_template_folder'),
+                             redir_template_records=redir_template_records)
+    except InvalidTemplate as e:
+        current_app.logger.warning(f'Cannot load template {provider_id}/{service_id}: {e}')
+        abort(404)
 
 
 @dc_api_bp.route('/sync/v2/domainTemplates/providers/<string:provider_id>/services/<string:service_id>/apply-finalize',
@@ -382,7 +373,7 @@ def dc_sync_ux_apply_finalize(provider_id, service_id):
     csrf = request.args.get('_csrf')
     current_app.logger.debug(f"csrf: {csrf}")
     params = dict(request.args)
-    del params['_csrf']
+    params.pop('_csrf', None)
     try:
         validate_csrf(csrf)
     except:
@@ -408,22 +399,17 @@ def dc_sync_ux_apply_do_finalize(provider_id, service_id, domain_name, host, par
     dc_records = transform_records_to_dc_format(domain_name, records)
     current_app.logger.debug(f'transformed RRs: {dc_records}')
 
-    group_ids, key, qs, sig = extract_domain_connect_params(params)
+    group_ids, query_string = extract_domain_connect_params(params)
 
+    dc = load_dc_template(provider_id, service_id)
     dc_error = None
     dc_apply_result = None
     try:
-        dc = DomainConnect(provider_id, service_id, Setting().get('dc_template_folder'),
-                           redir_template_records=redir_template_records)
         dc_apply_result = dc.apply_template(dc_records, domain_name, host, params,
                                             group_ids=group_ids,
-                                            qs=qs, sig=sig, key=key, multi_aware=True)
+                                            query_string=query_string, multi_aware=True)
         current_app.logger.debug(f'template apply result: {dc_apply_result}')
-        dc_apply_result = (
-            transform_records_to_pdns_format(domain_name, dc_apply_result[0]),
-            transform_records_to_pdns_format(domain_name, dc_apply_result[1]),
-            transform_records_to_pdns_format(domain_name, dc_apply_result[2]),
-        )
+        dc_apply_result = apply_result_to_pdns_format(domain_name, dc_apply_result)
         current_app.logger.debug(f'template apply result after transform to pdns: {dc_apply_result}')
         apply_dc_template_to_zone(domain_name, dc_apply_result, provider_id,
                                   service_id, host, current_user.username, domain.id)
@@ -533,6 +519,7 @@ def template_edit_post_intern(provider_id=None, service_id=None, free_editor=Fal
                                                     params=request.form,
                                                     ignore_signature=_ignore_signature,
                                                     multi_aware=_multi_aware)
+                dc_apply_result = apply_result_to_lists(dc_apply_result)
                 result = transform_records_to_pdns_format(_domain, dc_apply_result[2], True)
                 apply_state_token = encode_apply_state(
                     template=templ,
@@ -571,9 +558,7 @@ def template_edit_post_intern(provider_id=None, service_id=None, free_editor=Fal
 @login_required
 def template_edit(provider_id, service_id):
     current_app.jinja_env.globals.update(can_access_domain=dc_can_access_domain)
-    dc = DomainConnect(provider_id, service_id, template_path=Setting().get('dc_template_folder'),
-                       redir_template_records=redir_template_records)
-    template = dc.data
+    template = load_dc_template(provider_id, service_id).data
     groups = DomainConnectTemplates.get_group_ids(template)
     group_variables = {}
     for g in groups:
