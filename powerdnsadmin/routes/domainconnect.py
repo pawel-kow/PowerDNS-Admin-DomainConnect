@@ -327,7 +327,8 @@ def _compute_apply(provider_id, service_id, domain_name, host, params):
         current_app.logger.debug(f'template apply result: {result}')
         state['result'] = result
         state['view'] = apply_view(domain_name, records, ownership, apply_result_changes(result),
-                                   provider_id, service_id, host, tracking)
+                                   provider_id, service_id, host, tracking,
+                                   _template_names(dc))
     except Exception as e:
         state['dc_error'] = f'[{type(e).__name__}] {e}'
     return state
@@ -368,6 +369,32 @@ def extract_domain_connect_params(params):
     group_ids = params['groupId'].split(',') if params.get('groupId') else None
     query_string = strip_query_param(request.query_string.decode('utf-8'), '_csrf')
     return group_ids, query_string
+
+
+def _template_names(applied):
+    """``(providerId, serviceId) -> {'providerName', 'serviceName'}`` from the
+    templates in the template folder (None for a template that is not there),
+    and from ``applied``, the template being applied."""
+    names = {}
+
+    def lookup(provider_id, service_id):
+        key = (provider_id, service_id)
+        if key not in names:
+            names[key] = None
+            if key == (applied.data.get('providerId'), applied.data.get('serviceId')):
+                data = applied.data
+            else:
+                try:
+                    data = DomainConnect(provider_id, service_id,
+                                         Setting().get('dc_template_folder'),
+                                         redir_template_records=redir_template_records).data
+                except Exception:
+                    data = None
+            if data:
+                names[key] = {'providerName': data.get('providerName'),
+                              'serviceName': data.get('serviceName')}
+        return names[key]
+    return lookup
 
 
 def load_dc_template(provider_id, service_id):

@@ -52,6 +52,11 @@ async function apply(page, provider, service, query, prefix, expectChanged) {
   }
   await page.waitForTimeout(500);
   await shot(page, `${prefix}-1-preview-expanded`);
+  // The ids of an owner are its badge's title (shown on hover)
+  const badge = page.locator('#tbl_dc_final_zone .dc-owners .badge[title*="/"]').first();
+  if (await badge.count()) {
+    console.log('owner badge', await badge.innerText(), '| title:', await badge.getAttribute('title'));
+  }
   const finalize = page.locator('a[href*="apply-finalize"]').first();
   await finalize.click();
   await page.waitForURL(/apply-finalize/);

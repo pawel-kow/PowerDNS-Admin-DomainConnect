@@ -1,7 +1,7 @@
 import pytest
 from domainconnectzone.v2 import DomainConnect
 
-from powerdnsadmin.lib.dc_apply_view import apply_view, owner_labels
+from powerdnsadmin.lib.dc_apply_view import apply_view, owner_badges
 from powerdnsadmin.lib.dc_ownership import record_id
 from powerdnsadmin.lib.dc_utils import apply_result_changes, transform_records_to_dc_format
 from powerdnsadmin.models import RecordEntry
@@ -41,12 +41,27 @@ def owned_by(service, records):
             for n, t, d in records}
 
 
-def test_owner_labels():
-    assert owner_labels([
+def texts(badges):
+    return [b['text'] for b in badges]
+
+
+def test_owner_badges_name_the_template_and_show_the_ids_on_hover():
+    names = {('p', 's'): {'providerName': 'Provider', 'serviceName': 'Service'}}
+    badges = owner_badges([
         {'preExisting': True},
-        {'providerId': 'p', 'serviceId': 's'},
-        {'providerId': 'p', 'serviceId': 's', 'host': 'www', 'groupId': 'g'},
-    ]) == ['pre-existing', 'p/s', 'p/s (host www) [group g]']
+        {'id': 'i1', 'providerId': 'p', 'serviceId': 's'},
+        {'id': 'i2', 'providerId': 'p', 'serviceId': 's', 'host': 'www', 'groupId': 'g'},
+        {'id': 'i3', 'providerId': 'q', 'serviceId': 't'},
+    ], lambda provider, service: names.get((provider, service)))
+
+    assert texts(badges) == ['pre-existing', 'Provider: Service',
+                             'Provider: Service (host www) [group g]', 'q/t']
+    assert [b['title'] for b in badges[1:]] == [
+        'p/s', 'p/s (host www) [group g]', 'q/t']
+
+
+def test_owner_badges_without_names_show_the_ids():
+    assert texts(owner_badges([{'providerId': 'p', 'serviceId': 's'}])) == ['p/s']
 
 
 @pytest.mark.parametrize('tracking', [True, False])
@@ -59,7 +74,7 @@ def test_adding_records_only_hides_the_details(tracking):
         ('A', 'unchanged'), ('MX', 'added')]
     assert not view.show_details
     assert view.show_owner == tracking
-    assert [r['owners'] for r in view.final_zone][1] == \
+    assert texts(view.final_zone[1]['owners']) == \
         ([f'{PROVIDER}/mail'] if tracking else [])
 
 
@@ -82,11 +97,11 @@ def test_replacing_records_of_another_template_hides_the_details_when_tracking()
     assert [(t['serviceId'], t['operation']) for t in view.templates] == [
         ('web2', 'added'), ('web', 'removed')]
     # The library reports the replaced A record as a change
-    assert [(r['before_data'], r['data'], r['status'], r['owners'])
+    assert [(r['before_data'], r['data'], r['status'], texts(r['owners']))
             for r in view.final_zone] == [
         ('192.0.2.9', '192.0.2.1', 'changed', [f'{PROVIDER}/web2'])]
     assert not view.show_details
-    assert view.current_zone[0]['owners'] == [f'{PROVIDER}/web']
+    assert texts(view.current_zone[0]['owners']) == [f'{PROVIDER}/web']
 
 
 def test_replacing_records_without_tracking_shows_the_details():

@@ -1,7 +1,7 @@
 {# Shared parts of the Domain Connect apply screens (dc_apply_step1/2.html). #}
 
 {% macro owners_cell(owners) -%}
-    <td class="dc-owners">{% for owner in owners %}<span class="badge text-bg-secondary me-1">{{ owner }}</span>{% endfor %}</td>
+    <td class="dc-owners">{% for owner in owners %}<span class="badge text-bg-secondary me-1" title="{{ owner.title }}">{{ owner.text }}</span>{% endfor %}</td>
 {%- endmacro %}
 
 {% macro templates_section(templates) %}

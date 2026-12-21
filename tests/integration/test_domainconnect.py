@@ -338,7 +338,10 @@ def test_apply_preview_shows_changed_records(app, client, template_folder,
     assert 'Domain Connect error' not in result
     assert final_zone(result) == final_zone(body)
     assert '<th>Owner</th>' in final_zone(result)
-    assert f'{PROVIDER}/{SERVICE}' in final_zone(result)
+    # Owners are named by the template's provider and service names, the ids
+    # are shown on hover
+    assert f'title="{PROVIDER}/{SERVICE}">Example Provider: Website</span>' \
+        in final_zone(result)
 
 
 def test_free_editor_keeps_entered_values_after_a_template_error(client,

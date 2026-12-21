@@ -31,6 +31,10 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
 - The zone after the apply marks records added / changed (before struck through) /
   removed. The result screen (`dc_apply_step2.html`) shows the template operations, then
   the same table. Both zone tables have an Owner column when any record has an owner.
+- Owner badges name the template by its `providerName: serviceName`, looked up in the
+  template folder (ids if the template is not there); the ids are the badge's title,
+  shown on hover. The instance id is not shown: finalize recomputes the apply and the
+  library then makes a new one.
 - Changes reported by the library are shown as they are; there is no own pairing logic.
   Changes of the ownership metadata only are not shown.
 
@@ -70,9 +74,9 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
 - Browser: `docker/browser-test/dc-ux/run.sh` (see "Browser checks" in `Agents.MD`) takes
   screenshots of the free editor cycle and of two SPFM applies on a zone with an SPF and a
   non-SPF TXT record at `@`; the first apply replaces the zone's MX, shown as a change.
-  Each preview is taken collapsed and fully expanded (`-preview-expanded`). Not re-run
-  after the consent screen change: Docker stopped answering during the run.
-- Last full run: unit + Domain Connect integration 346 passed; other integration + smoke
+  Each preview is taken collapsed and fully expanded (`-preview-expanded`); the script
+  logs the text and title of an owner badge.
+- Last full run: unit + Domain Connect integration 347 passed; other integration + smoke
   133 passed (before the editor / preview / consent screen changes, which touch only
   Domain Connect code).
 

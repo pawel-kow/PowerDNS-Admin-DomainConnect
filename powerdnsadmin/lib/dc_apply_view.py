@@ -13,21 +13,38 @@ def _owners(record):
     return record.get('_dc2') or []
 
 
-def owner_labels(entries):
-    """Readable labels of ``_dc2`` entries, e.g. ``mailservice.example/mail``,
-    ``... (host www)``, ``... [group web]`` or ``pre-existing``."""
-    labels = []
+def owner_badges(entries, template_names=None):
+    """Badges of ``_dc2`` entries: ``{'text': ..., 'title': ...}``.
+
+    The text names the template by its provider and service names, e.g.
+    ``Mail Service: Hosted Mail``, when ``template_names(providerId,
+    serviceId)`` returns them (a dict with ``providerName`` / ``serviceName``),
+    else by the ids, e.g. ``mailservice.example/mail``. The title (shown on
+    hover) holds the ids (not the instance id, which the library makes anew
+    when finalize recomputes the apply). Both mention the host and group
+    if there are any. A ``preExisting`` entry is ``pre-existing``.
+    """
+    badges = []
     for entry in entries or []:
         if entry.get('preExisting'):
-            labels.append('pre-existing')
+            badges.append({'text': 'pre-existing',
+                           'title': 'In the zone before a template took it over'})
             continue
-        label = f"{entry.get('providerId')}/{entry.get('serviceId')}"
+        ids = f"{entry.get('providerId')}/{entry.get('serviceId')}"
+        names = (template_names(entry.get('providerId'), entry.get('serviceId'))
+                 if template_names else None) or {}
+        if names.get('providerName') or names.get('serviceName'):
+            text = (f"{names.get('providerName') or entry.get('providerId')}: "
+                    f"{names.get('serviceName') or entry.get('serviceId')}")
+        else:
+            text = ids
+        suffix = ''
         if entry.get('host'):
-            label += f" (host {entry['host']})"
+            suffix += f" (host {entry['host']})"
         if entry.get('groupId'):
-            label += f" [group {entry['groupId']}]"
-        labels.append(label)
-    return labels
+            suffix += f" [group {entry['groupId']}]"
+        badges.append({'text': text + suffix, 'title': ids + suffix})
+    return badges
 
 
 def _instance_key(entry):
@@ -39,9 +56,9 @@ def _template_keys(entry_lists):
             if not e.get('preExisting') and e.get('providerId')}
 
 
-def _row(domain_name, record, status, before=None):
+def _row(domain_name, record, status, template_names, before=None):
     pdns = transform_record_to_pdns_format(domain_name, record)
-    row = dict(pdns, status=status, owners=owner_labels(_owners(record)))
+    row = dict(pdns, status=status, owners=owner_badges(_owners(record), template_names))
     if before is not None:
         old = transform_record_to_pdns_format(domain_name, before)
         row['before_ttl'] = old['ttl']
@@ -55,12 +72,14 @@ def _sort_key(row):
 
 
 def apply_view(domain_name, current_records, ownership, changes, provider_id, service_id,
-               host, tracking):
+               host, tracking, template_names=None):
     """Build the :class:`DcApplyView` of an apply.
 
     :param current_records: the zone's ``RecordEntry`` objects
     :param ownership: ``{record id: _dc2}`` of the current zone (empty if not tracking)
     :param changes: :class:`dc_utils.DcChanges` in the zone-record model (with ``_dc2``)
+    :param template_names: ``(providerId, serviceId) -> {'providerName', 'serviceName'}``
+        or None, for the owner badges (see :func:`owner_badges`)
     """
     # Current zone, with the owners of each record
     current_zone = []
@@ -68,7 +87,8 @@ def apply_view(domain_name, current_records, ownership, changes, provider_id, se
         entries = ownership.get(record_id(record.name, record.type, record.data), [])
         current_zone.append({'name': record.name, 'type': record.type, 'ttl': record.ttl,
                              'data': record.data, 'status': record.status,
-                             'comment': record.comment, 'owners': owner_labels(entries)})
+                             'comment': record.comment,
+                             'owners': owner_badges(entries, template_names)})
 
     # The zone after the apply: every final record marked added / changed /
     # unchanged (matched by owner name, type and data, unique in a zone), plus
@@ -83,12 +103,12 @@ def apply_view(domain_name, current_records, ownership, changes, provider_id, se
     for record in changes.final:
         k = key(record)
         if k in created:
-            final_zone.append(_row(domain_name, record, 'added'))
+            final_zone.append(_row(domain_name, record, 'added', template_names))
         elif k in changed:
-            final_zone.append(_row(domain_name, record, 'changed', changed[k]))
+            final_zone.append(_row(domain_name, record, 'changed', template_names, changed[k]))
         else:
-            final_zone.append(_row(domain_name, record, 'unchanged'))
-    final_zone += [_row(domain_name, record, 'removed') for record in changes.deleted]
+            final_zone.append(_row(domain_name, record, 'unchanged', template_names))
+    final_zone += [_row(domain_name, record, 'removed', template_names) for record in changes.deleted]
     final_zone.sort(key=_sort_key)
 
     # Template operations
