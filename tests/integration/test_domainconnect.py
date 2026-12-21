@@ -398,3 +398,167 @@ def test_free_editor_keeps_entered_values_after_a_template_error(client,
         assert 'value="kept.example"' in body
         assert 'value="sub"' in body
         assert 'id="param_ip"' in body and 'value="192.0.2.77"' in body
+
+
+def _apply_template(client, ip):
+    body = client.get(f'{APPLY_URL}?domain={ZONE}&ip={ip}').get_data(as_text=True)
+    assert 'Domain Connect error' not in body, body
+    finalize = unescape(re.search(r'href="([^"]+apply-finalize[^"]+)"', body)[1])
+    body = client.get(finalize).get_data(as_text=True)
+    assert 'Domain Connect error' not in body, body
+
+
+def _live_zone(app):
+    """``{(name, type): {'records': [...], 'dc': ownership}}`` of the zone in PowerDNS."""
+    from powerdnsadmin.lib.dc_ownership import parse_dc_comment
+    with app.app_context():
+        api = (f"{Setting().get('pdns_api_url')}"
+               f'/api/v1/servers/localhost/zones/{ZONE}.')
+        headers = {'X-API-Key': Setting().get('pdns_api_key')}
+    rrsets = requests.get(api, headers=headers, timeout=10).json()['rrsets']
+    return {(r['name'], r['type']): {
+        'records': [x['content'] for x in r['records']],
+        'dc': {k: v for c in r['comments'] if c['account'] == 'domainconnect'
+               for k, v in parse_dc_comment(c['content']).items()}}
+        for r in rrsets}
+
+
+def _editor_records(app):
+    """The records the zone editor submits for the zone as it is."""
+    records = []
+    for (name, rtype), rrset in _live_zone(app).items():
+        if rtype == 'SOA':
+            continue
+        relative = name[:-len(f'{ZONE}.')].rstrip('.') or '@'
+        for content in rrset['records']:
+            records.append({'record_name': relative, 'record_type': rtype,
+                            'record_status': 'Active', 'record_ttl': '600',
+                            'record_data': content, 'record_comment': ''})
+    return records
+
+
+def _save_editor_records(client, records, **extra):
+    page = client.get(f'/domain/{ZONE}').get_data(as_text=True)
+    serial = re.search(r'button_apply_changes"\s+id="[^"]+"\s+value="(\d+)"', page)[1]
+    token = re.search(r"'_csrf_token': '([^']+)'", page)[1]
+    return client.post(f'/domain/{ZONE}/apply', headers={'X-CSRFToken': token},
+                       json=dict({'serial': serial, 'record': records,
+                                  '_csrf_token': token}, **extra))
+
+
+def _edit_check(client, records):
+    page = client.get(f'/domain/{ZONE}').get_data(as_text=True)
+    token = re.search(r"'_csrf_token': '([^']+)'", page)[1]
+    response = client.post(f'/dc/zone/{ZONE}/edit-check', headers={'X-CSRFToken': token},
+                           json={'record': records, '_csrf_token': token})
+    assert response.status_code == 200, response.data
+    return response.get_json()
+
+
+def test_remove_template_from_zone(app, client, template_folder, zone, monkeypatch):
+    monkeypatch.setitem(app.config, 'DC_TRACK_TEMPLATES', True)
+    login(app, client)
+    _apply_template(client, '192.0.2.8')
+
+    # The zone page links to the removal of each applied template
+    page = client.get(f'/domain/{ZONE}').get_data(as_text=True)
+    card = page.split('id="dc-zone-templates"', 1)[1].split('id="zone-editor-card"', 1)[0]
+    link = unescape(re.search(r'href="([^"]+templates/remove\?[^"]+)"', card)[1])
+
+    # The confirmation screen shows the removal like an apply
+    body = client.get(link).get_data(as_text=True)
+    assert 'Domain Connect error' not in body, body
+    assert 'Domain Connect remove' in body
+    templates = body.split('id="dc_templates"', 1)[1].split('id="dc_record_changes"', 1)[0]
+    assert 'Removed' in templates and '(this template)' in templates
+    assert re.search(r'0 to add, 0 to change,\s+4 to delete', body)
+    assert 'Zone after removal' in body
+    assert 'id="dc_apply"' not in body
+    finalize = unescape(re.search(r'href="([^"]+remove-finalize[^"]+)"', body)[1])
+
+    # Without the CSRF token the removal goes back to the confirmation
+    response = client.get(re.sub(r'&?_csrf=[^&]+', '', finalize))
+    assert response.status_code == 302 and '/templates/remove?' in response.location
+    assert (f'{ZONE}.', 'A') in _live_zone(app)
+
+    result = client.get(finalize).get_data(as_text=True)
+    assert 'Domain Connect error' not in result, result
+    assert 'Domain Connect template removed' in result
+    live = _live_zone(app)
+    for key in [(f'{ZONE}.', 'A'), (f'{ZONE}.', 'MX'), (f'{ZONE}.', 'TXT'),
+                (f'_sip._tcp.voip.{ZONE}.', 'SRV')]:
+        assert key not in live
+    assert live[(f'{ZONE}.', 'NS')]['records'] == ['ns1.example.org.']
+    assert not any(r['dc'] for r in live.values())
+    with app.app_context():
+        assert History.query.filter(
+            History.msg.like('Remove Domain Connect template%')).count() == 1
+    page = client.get(f'/domain/{ZONE}').get_data(as_text=True)
+    assert 'id="dc-zone-templates"' not in page
+
+    # A template that is not applied cannot be removed
+    body = client.get(link).get_data(as_text=True)
+    assert 'is not applied' in body
+
+
+def test_editor_change_of_an_unowned_record_needs_no_confirmation(app, client,
+                                                                  template_folder, zone,
+                                                                  monkeypatch):
+    monkeypatch.setitem(app.config, 'DC_TRACK_TEMPLATES', True)
+    login(app, client)
+    _apply_template(client, '192.0.2.8')
+    records = _editor_records(app) + [
+        {'record_name': 'www', 'record_type': 'A', 'record_status': 'Active',
+         'record_ttl': '600', 'record_data': '192.0.2.50', 'record_comment': 'by hand'}]
+    assert _edit_check(client, records) == {'templates': [], 'records': []}
+    response = _save_editor_records(client, records)
+    assert response.status_code == 200, response.data
+    live = _live_zone(app)
+    assert live[(f'www.{ZONE}.', 'A')]['records'] == ['192.0.2.50']
+    # the ownership of the template's records is kept
+    assert live[(f'{ZONE}.', 'MX')]['dc']
+
+
+def test_editor_removal_of_a_template_record_keeping_the_template(app, client,
+                                                                  template_folder, zone,
+                                                                  monkeypatch):
+    from powerdnsadmin.lib.dc_ownership import record_id
+    monkeypatch.setitem(app.config, 'DC_TRACK_TEMPLATES', True)
+    login(app, client)
+    _apply_template(client, '192.0.2.8')
+    records = [r for r in _editor_records(app) if r['record_type'] != 'A']
+
+    check = _edit_check(client, records)
+    assert [(t['providerId'], t['serviceId'], t['providerName'], t['host'])
+            for t in check['templates']] == [(PROVIDER, SERVICE, 'Example Provider', '')]
+    assert sorted((r['type'], r['change']) for r in check['records']) == \
+        [('MX', 'delete'), ('SRV', 'delete'), ('TXT', 'delete')]
+
+    response = _save_editor_records(client, records, _dc_cascade=False)
+    assert response.status_code == 200, response.data
+    live = _live_zone(app)
+    assert (f'{ZONE}.', 'A') not in live
+    # the template stays applied with its other records
+    assert record_id(f'{ZONE}.', 'MX', '10 mail.example.net.') in live[(f'{ZONE}.', 'MX')]['dc']
+    assert live[(f'{ZONE}.', 'TXT')]['records'] == ['"hello"']
+
+
+def test_editor_removal_of_a_template_record_removing_the_template(app, client,
+                                                                   template_folder, zone,
+                                                                   monkeypatch):
+    monkeypatch.setitem(app.config, 'DC_TRACK_TEMPLATES', True)
+    login(app, client)
+    _apply_template(client, '192.0.2.8')
+    records = [r for r in _editor_records(app) if r['record_type'] != 'A']
+    records.append({'record_name': 'www', 'record_type': 'A', 'record_status': 'Active',
+                    'record_ttl': '600', 'record_data': '192.0.2.50', 'record_comment': ''})
+
+    response = _save_editor_records(client, records, _dc_cascade=True)
+    assert response.status_code == 200, response.data
+    live = _live_zone(app)
+    for key in [(f'{ZONE}.', 'A'), (f'{ZONE}.', 'MX'), (f'{ZONE}.', 'TXT'),
+                (f'_sip._tcp.voip.{ZONE}.', 'SRV')]:
+        assert key not in live
+    assert live[(f'www.{ZONE}.', 'A')]['records'] == ['192.0.2.50']
+    assert live[(f'{ZONE}.', 'NS')]['records'] == ['ns1.example.org.']
+    assert not any(r['dc'] for r in live.values())

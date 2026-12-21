@@ -6,9 +6,11 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
 ## Implemented
 
 ### Library
-- `domainconnectzone` pinned to commit `7653ca4` of
-  `Domain-Connect/DomainConnectApplyZone` branch
-  `spec/sync-to-draft-ietf-dconn-domainconnect-05-editorial` (version 5.0.0, no tag yet).
+- `domainconnectzone` pinned to commit `192febb` of
+  `Domain-Connect/DomainConnectApplyZone`, the head of the unmerged PR #144 (template
+  removal and record editing: `remove_template`, `edit_records`, `EditResult`), built on
+  `7653ca4` of branch `spec/sync-to-draft-ietf-dconn-domainconnect-05-editorial`
+  (version 5.0.0, no tag yet).
 - All code uses `domainconnectzone.v2` (`DomainConnect`, `DomainConnectTemplates`);
   exceptions still come from `domainconnectzone`.
 
@@ -80,7 +82,31 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   for the hidden sorting column, which upstream leaves out.
 - Hover texts are Bootstrap tooltips (in the page, so screenshots show them).
 - An IPv6 PTR record shown as an address (`pretty_ipv6_ptr`) gets no badge.
-- No remove action yet: the library has no public operation for it (see open points).
+- Each template in the card has a Remove button (editable zones). It opens a
+  confirmation screen (`/dc/zone/<zone>/templates/remove?providerId&serviceId&host`), the
+  apply consent screen with "Remove template" and Cancel: template operations (the
+  template removed, others updated), record changes, current zone and zone after removal.
+  `remove-finalize` (CSRF token in the link) recomputes it with
+  `domainconnectzone.v2.remove_template` (all instances of the template on that host),
+  saves the final zone with its ownership comments and writes a history entry. The
+  template file is not needed.
+- Record editor: Save and Cancel are both in the Actions cell (fix of the upstream bug
+  in `custom.js editRow`, one line).
+- Hand edits: `dc_zone_macros` wraps `applyRecordChanges` (custom.js). Before saving
+  it posts the editor's records to `/dc/zone/<zone>/edit-check`, which diffs them
+  against the zone by record id into removed and added records and runs
+  `edit_records(cascade=True, conflicts='none')`. If the library removes template
+  instances, a dialog lists them and the further record changes (deletes, changes,
+  adds, as the library reports them), with three choices: remove the templates too
+  (`_dc_cascade: true`), keep the templates and save only the changes
+  (`_dc_cascade: false`), or cancel. `record_apply` has one hook line
+  (`dc_record_edit`): with tracking and ownership in the zone it runs `edit_records`
+  again with the chosen cascade, saves the ownership of the library's final zone and,
+  with the cascade, the library's final records (each one as the editor submitted it,
+  records the library changed with the TTL, status and comment they had). Without
+  tracking, without ownership, or if the library rejects the edit (e.g. a record it
+  cannot parse), the records are saved as submitted and ownership is pruned as before.
+  Conflict rules are off (`conflicts='none'`): the editor saves what the user entered.
 
 ### Template editor
 - Default template: SRV protocol `_tcp`, MX target a host name.
@@ -89,10 +115,13 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
 
 ## Tests
 - Unit: `test_dc_utils.py`, `test_dc_apply_view.py` (also `zone_templates`),
+  `test_dc_record_edit.py` (editor hook, records to save),
   `test_dc_instance_id.py`, `test_dc_ownership.py`, `test_record.py`, `test_settings.py`.
 - Integration (`test_domainconnect.py`): apply, tracking on and off, re-apply, changed
   records in the preview, consent screen layout and identical zone table on both screens, template list on
-  the zone page (shown with tracking, not without),
+  the zone page (shown with tracking, not without), template removal (confirmation,
+  CSRF, finalize, history, not-applied template), editor edits (unowned record: no
+  dialog, ownership kept; owned record removed keeping or removing the template),
   editor keeps values after an error. Every test sets
   `DC_TRACK_TEMPLATES` explicitly.
 - Browser: `docker/browser-test/dc-ux/run.sh` (see "Browser checks" in `Agents.MD`) takes
@@ -101,19 +130,19 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   Each preview is taken collapsed and fully expanded (`-preview-expanded`), with hover
   shots of a template and an owner badge (`-hover-*`); on the zone page also the badges
   in the Comment cell, their hover and editing an owned record (the comment field stays
-  empty).
-- Last full run: unit + Domain Connect integration 356 passed; other integration + smoke
-  133 passed (before the editor / preview / consent screen changes, which touch only
-  Domain Connect code).
+  empty, Cancel shown and used), removing a template (`remove-*`, `zone-3-after-remove`)
+  and deleting a template's MX by hand with the dialog (`edit-1-*`) and the cascade
+  (`edit-2-after-cascade`).
+- Last full run: unit + Domain Connect integration 367 passed; other integration + smoke
+  133 passed.
 
 ## Open points
-- Replace the commit pin by a release tag once the library publishes one.
+- Replace the commit pin by a release tag once the library publishes one; PR #144 is
+  not merged yet, re-pin to its merge commit.
 - Upstream (DomainConnectApplyZone), to raise there rather than work around here:
-  - public API to remove an applied template instance, returning an `ApplyResult`
-    (issue text drafted, not yet filed); needed for a remove button on the zone page;
-  - removing a record with ownership cascade: drop the template instances the
-    removal makes incomplete (issue text drafted, not yet filed). Today a record
-    deleted by hand only loses its own ownership; the template stays listed;
+  - template removal and the record cascade: available in PR #144 and used here;
+  - an SPF record rebuilt by a removal is reported as delete + create, not as a change
+    (the edit dialog lists both);
   - keep the instance id on a multi-aware re-apply without `groupId` (issue text drafted,
     not yet filed: no access from this session). The app could do it itself by passing
     the previous instance id as `unique_id`; decided against for now;
@@ -126,7 +155,9 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
 - Tracking needs a PowerDNS backend that stores comments (gmysql, gpgsql, gsqlite3); with
   another backend the setting must be switched off. A comment holds at most 65535 bytes in
   gmysql.
-- Upstream: the record editor writes its Cancel button into the hidden sorting column,
-  so editing a row shows only Save (also without Domain Connect).
+- Upstream: the Cancel fix in `custom.js editRow` could be offered upstream.
+- The removal confirmation is a GET link with a CSRF token, as the apply finalize link.
+- An edit made in another session between the edit check and the save is caught by the
+  zone serial check of `record_apply`.
 - Other PowerDNS API clients that write `comments: []` remove the ownership data; it is then
   treated as records without owner.

@@ -1,3 +1,4 @@
+import copy
 import json
 from functools import wraps
 from json import JSONDecodeError
@@ -35,7 +36,8 @@ from ..decorators import (
 )
 from flask_login import login_required
 from domainconnectzone import InvalidTemplate
-from domainconnectzone.v2 import DomainConnect, DomainConnectTemplates
+from domainconnectzone.v2 import (
+    DomainConnect, DomainConnectTemplates, edit_records, remove_template)
 
 from flask_wtf.csrf import generate_csrf, validate_csrf
 import secrets
@@ -339,7 +341,9 @@ def _compute_apply(provider_id, service_id, domain_name, host, params, instance_
     dc = load_dc_template(provider_id, service_id)
     instance_id = _instance_id(instance_id, ownership)
     state = {'domain': domain, 'records': records, 'dc': dc, 'tracking': tracking,
-             'instance_id': instance_id, 'result': None, 'view': None, 'dc_error': None}
+             'instance_id': instance_id, 'result': None, 'view': None, 'dc_error': None,
+             'names': {'providerName': dc.data.get('providerName'),
+                       'serviceName': dc.data.get('serviceName')}}
     try:
         result = dc.apply_template(dc_records, domain_name, host, params,
                                    group_ids=group_ids,
@@ -361,11 +365,12 @@ def _apply_page_context(provider_id, service_id, state):
         'domain': state['domain'],
         'current_user': current_user,
         'providerId': provider_id,
-        'providerName': state['dc'].data.get("providerName"),
+        'providerName': state['names'].get('providerName') or provider_id,
         'serviceId': service_id,
-        'serviceName': state['dc'].data.get("serviceName"),
+        'serviceName': state['names'].get('serviceName') or service_id,
         'dc_error': state['dc_error'],
         'view': state['view'],
+        'dc_remove': state.get('remove', False),
     }
 
 
@@ -493,6 +498,206 @@ def dc_sync_ux_apply_do_finalize(provider_id, service_id, domain_name, host, par
                                dict(filter(lambda val: val[0] == "state", params.items()))
                            ) if "redirect_uri" in params else None
                            )
+
+
+# Removing a template from a zone (zone page, Domain Connect templates card)
+
+def _zone_with_ownership(domain_name):
+    """The zone's records (RecordEntry), its ownership map and its records
+    in the zone-record model with ids and ``_dc2``."""
+    rrsets = Record().get_rrsets(domain_name)
+    # API server might be down, misconfigured
+    if not rrsets:
+        abort(500)
+    records = load_records(rrsets)
+    ownership = zone_ownership(rrsets)
+    return records, ownership, transform_records_to_dc_format(domain_name, records, ownership)
+
+
+def _template_args():
+    return (request.args.get('providerId', ''), request.args.get('serviceId', ''),
+            request.args.get('host', ''))
+
+
+def _compute_remove(domain_name, provider_id, service_id, host):
+    """Compute the removal of a template (all its instances on ``host``) from
+    a zone; a state dict as _compute_apply returns."""
+    domain = Domain.query.filter(Domain.name == domain_name).first()
+    if not domain or not Setting().get('dc_track_templates'):
+        abort(404)
+    records, ownership, dc_records = _zone_with_ownership(domain.name)
+    names = template_names()
+    state = {'domain': domain, 'records': records, 'tracking': True, 'remove': True,
+             'result': None, 'view': None, 'dc_error': None,
+             'names': names(provider_id, service_id) or {}}
+    applied = {(t['providerId'], t['serviceId'], t['host']) for t in zone_templates(ownership)}
+    if (provider_id, service_id, host) not in applied:
+        state['dc_error'] = (f'The template {provider_id}/{service_id} is not applied '
+                             f'to host {host or "@"} of this zone')
+        return state
+    try:
+        result = remove_template(dc_records, provider_id, service_id, host)
+        current_app.logger.debug(f'template remove result: {result}')
+        state['result'] = result
+        state['view'] = apply_view(domain.name, records, ownership, apply_result_changes(result),
+                                   provider_id, service_id, host, True, names)
+    except Exception as e:
+        state['dc_error'] = f'[{type(e).__name__}] {e}'
+    return state
+
+
+@dc_api_bp.route('/zone/<path:domain_name>/templates/remove', methods=['GET'])
+@login_required
+@can_access_domain
+def dc_zone_template_remove(domain_name):
+    """Confirmation screen of a template removal."""
+    provider_id, service_id, host = _template_args()
+    state = _compute_remove(domain_name, provider_id, service_id, host)
+    return render_template('dc_apply_step1.html',
+                           **_apply_page_context(provider_id, service_id, state),
+                           dc_finalize_link=url_for(
+                               'domainconnect.dc_zone_template_remove_finalize',
+                               domain_name=domain_name, providerId=provider_id,
+                               serviceId=service_id, host=host, _csrf=generate_csrf()))
+
+
+@dc_api_bp.route('/zone/<path:domain_name>/templates/remove-finalize', methods=['GET'])
+@login_required
+@can_access_domain
+def dc_zone_template_remove_finalize(domain_name):
+    """Remove a template, as shown on the confirmation screen."""
+    provider_id, service_id, host = _template_args()
+    try:
+        validate_csrf(request.args.get('_csrf'))
+    except Exception:
+        return redirect(url_for('domainconnect.dc_zone_template_remove', domain_name=domain_name,
+                                providerId=provider_id, serviceId=service_id, host=host))
+    state = _compute_remove(domain_name, provider_id, service_id, host)
+    if state['result'] is not None:
+        try:
+            result = state['result']
+            apply_dc_template_to_zone(domain_name, apply_result_to_pdns_format(domain_name, result),
+                                      provider_id, service_id, host, current_user.username,
+                                      state['domain'].id,
+                                      dc_comments=dc_comments_for_zone(domain_name, result.final),
+                                      remove=True)
+        except Exception as e:
+            state['dc_error'] = f'[{type(e).__name__}] {e}'
+    return render_template('dc_apply_step2.html',
+                           **_apply_page_context(provider_id, service_id, state),
+                           dc_redirect_link=None)
+
+
+# Records added and removed by hand in the zone editor (routes/domain.record_apply)
+
+# Set in the editor's save request (JSON) to remove the templates that need a
+# record the user removed or changed; otherwise only the user's changes are
+# saved and the templates stay applied
+DC_CASCADE_PARAM = '_dc_cascade'
+
+
+def _editor_records(domain_name, submitted_records):
+    """``{record id: submitted record}`` and the zone-record model records
+    (with ids) of the records the zone editor submitted, converted as
+    Record.apply converts them."""
+    record = Record()
+    by_id, dc_records = {}, []
+    for submitted in submitted_records:
+        entries = load_records(record.build_rrsets(domain_name, [copy.deepcopy(submitted)]))
+        for entry in entries:
+            dc_record = transform_record_to_dc_format(domain_name, entry)
+            if dc_record['id'] not in by_id:
+                by_id[dc_record['id']] = submitted
+                dc_records.append(dc_record)
+    return by_id, dc_records
+
+
+def _hand_edit(domain_name, submitted_records, cascade):
+    """The library's edit (EditResult) of the records the user removed and
+    added in the zone editor, and ``{record id: submitted record}``; None
+    without template tracking, ownership in the zone or a record change.
+
+    :raises: what edit_records raises (e.g. InvalidData)
+    """
+    if not Setting().get('dc_track_templates'):
+        return None, None
+    _, ownership, current = _zone_with_ownership(domain_name)
+    if not ownership:
+        return None, None
+    submitted, dc_records = _editor_records(domain_name, submitted_records)
+    current_ids = {r['id'] for r in current}
+    remove = [r['id'] for r in current if r['id'] not in submitted]
+    add = [{k: v for k, v in r.items() if k != 'id'} for r in dc_records
+           if r['id'] not in current_ids]
+    if not remove and not add:
+        return None, None
+    result = edit_records(current, remove=remove, add=add, cascade=cascade, conflicts='none')
+    current_app.logger.debug(f'hand edit result: {result}')
+    return result, submitted
+
+
+def dc_record_edit(domain_name, submitted_records, jdata):
+    """Hook of the zone editor's save (routes/domain.record_apply): returns
+    the records to save and the Domain Connect comments for Record.apply.
+
+    With template tracking, the ownership follows the library's edit: with
+    ``_dc_cascade`` set in ``jdata``, the templates that need a record the
+    user removed are removed too (their other records go), else only the
+    user's changes are saved. Without tracking, or if the library cannot
+    process the zone, the records are saved as submitted."""
+    cascade = bool(jdata.get(DC_CASCADE_PARAM))
+    try:
+        result, submitted = _hand_edit(domain_name, submitted_records, cascade)
+    except Exception as e:
+        current_app.logger.warning(f'Domain Connect cannot process the record changes: {e}')
+        return submitted_records, None
+    if result is None:
+        return submitted_records, None
+    if cascade:
+        submitted_records = dc_records_to_save(domain_name, result.final, submitted)
+    return submitted_records, dc_comments_for_zone(domain_name, result.final)
+
+
+@dc_api_bp.route('/zone/<path:domain_name>/edit-check', methods=['POST'])
+@login_required
+@can_access_domain
+def dc_zone_edit_check(domain_name):
+    """Which templates the zone editor's changes (``{'record': [...]}``, as
+    for /domain/<name>/apply) would break: ``{'templates': [...], 'records':
+    [...]}``, the instances that need a removed record and the other records
+    that removing them deletes or changes. Empty if none."""
+    jdata = request.get_json(silent=True) or {}
+    empty = jsonify({'templates': [], 'records': []})
+    try:
+        result, submitted = _hand_edit(domain_name, jdata.get('record') or [], cascade=True)
+    except Exception as e:
+        current_app.logger.warning(f'Domain Connect cannot check the record changes: {e}')
+        return empty
+    if result is None or not result.removed_instances:
+        return empty
+    names = template_names()
+    templates = []
+    for instance in result.removed_instances:
+        n = names(instance.get('providerId'), instance.get('serviceId')) or {}
+        templates.append({'providerId': instance.get('providerId'),
+                          'serviceId': instance.get('serviceId'),
+                          'providerName': n.get('providerName') or instance.get('providerId'),
+                          'serviceName': n.get('serviceName') or instance.get('serviceId'),
+                          'host': instance.get('host') or '', 'id': instance.get('id')})
+    # records the user kept that go with the templates
+    changes = apply_result_changes(result)
+    records = [dict(transform_record_to_pdns_format(domain_name, r), change='delete')
+               for r in changes.deleted if r.get('id') in submitted]
+    records += [dict(transform_record_to_pdns_format(domain_name, after), change='change',
+                     before_data=transform_record_to_pdns_format(domain_name, before)['data'])
+                for before, after in changes.changed if before.get('id') in submitted]
+    # records the removal writes (e.g. an SPF record rebuilt without the
+    # templates' rules): created by the library, not submitted by the user
+    for r in changes.created:
+        pdns = transform_record_to_pdns_format(domain_name, r, fqdn=True)
+        if record_id(pdns['name'], pdns['type'], pdns['data']) not in submitted:
+            records.append(dict(transform_record_to_pdns_format(domain_name, r), change='add'))
+    return jsonify({'templates': templates, 'records': records})
 
 
 @dc_api_bp.route('/admin/templates', methods=['GET'])

@@ -236,6 +236,15 @@ def _submitted_record(domain_name, record):
     }
 
 
+def _rrset_key_and_id(record, domain_name, dc_record):
+    """The rrset (name, type) and the record id of a record of the zone-record
+    model, as Record.apply writes it (``record``: a Record)."""
+    pdns_record = transform_record_to_pdns_format(domain_name, dc_record)
+    rrset = record.build_rrsets(domain_name, [_submitted_record(domain_name, pdns_record)])[0]
+    return (rrset['name'], rrset['type']), \
+        record_id(rrset['name'], rrset['type'], rrset['records'][0]['content'])
+
+
 def dc_comments_for_zone(domain_name, final_records):
     """Return the Domain Connect comments of a zone, ``{(rrset name, type):
     content or None}``, from the final records of an apply (zone-record
@@ -244,16 +253,48 @@ def dc_comments_for_zone(domain_name, final_records):
     record = Record()
     ownership = {}
     for dc_record in final_records:
-        pdns_record = transform_record_to_pdns_format(domain_name, dc_record)
-        rrset = record.build_rrsets(domain_name, [_submitted_record(domain_name, pdns_record)])[0]
-        key = (rrset['name'], rrset['type'])
-        rr_id = record_id(rrset['name'], rrset['type'], rrset['records'][0]['content'])
+        key, rr_id = _rrset_key_and_id(record, domain_name, dc_record)
         ownership.setdefault(key, {})[rr_id] = dc_record.get('_dc2')
     return {key: build_dc_comment(records) for key, records in ownership.items()}
 
 
+def dc_records_to_save(domain_name, final_records, submitted):
+    """The records for Record.apply of a zone edited by hand, after the
+    library's edit (``final_records``, zone-record model).
+
+    ``submitted`` maps the record ids of the records the editor submitted to
+    them. A final record the editor submitted is saved as submitted (TTL,
+    status and comment included). Any other final record was changed by the
+    library (e.g. an SPF record recomputed without a removed template's
+    rules): it is saved with its new data and the TTL, status and comment of
+    the submitted record it was before (by its client id), if any.
+    """
+    record = Record()
+    records = []
+    for dc_record in final_records:
+        _, rr_id = _rrset_key_and_id(record, domain_name, dc_record)
+        if rr_id in submitted:
+            records.append(submitted[rr_id])
+            continue
+        new = _submitted_record(domain_name, transform_record_to_pdns_format(domain_name, dc_record))
+        before = submitted.get(dc_record.get('id'))
+        if before:
+            new.update({k: before[k] for k in ('record_ttl', 'record_status', 'record_comment')
+                        if k in before})
+        records.append(new)
+    return records
+
+
 def apply_dc_template_to_zone(domain_name, dc_output, provider_id,
-    service_id, host, username, domain_id, dc_comments=None):
+    service_id, host, username, domain_id, dc_comments=None, remove=False):
+    """Save the final zone of a template apply (``remove``: of a template
+    removal) with Record.apply, and log it in the history."""
+    if remove:
+        action = (f'Remove Domain Connect template {provider_id}/{service_id} '
+                  f'from domain {pretty_domain_name(domain_name)} and host {host}')
+    else:
+        action = (f'Apply Domain Connect template {provider_id}/{service_id} '
+                  f'to domain {pretty_domain_name(domain_name)} and host {host}')
     try:
         r = Record()
         submitted_record = [_submitted_record(domain_name, x) for x in dc_output.final]
@@ -262,9 +303,7 @@ def apply_dc_template_to_zone(domain_name, dc_output, provider_id,
         result = r.apply(domain_name, submitted_record, dc_comments=dc_comments)
         if result['status'] == 'ok':
             history = History(
-                msg=f'Apply Domain Connect template {provider_id}'
-                    f'/{service_id} to domain {pretty_domain_name(domain_name)}'
-                    f'and host {host}',
+                msg=action,
                 detail = json.dumps({
                         'domain': domain_name,
                         'add_rrsets': result['data'][0]['rrsets'],
@@ -275,9 +314,7 @@ def apply_dc_template_to_zone(domain_name, dc_output, provider_id,
             history.add()
         else:
             history = History(
-                msg=f'Failed to apply Domain Connect template {provider_id}'
-                    f'/{service_id} to domain {pretty_domain_name(domain_name)}'
-                    f'and host {host}',
+                msg=f'Failed: {action}',
                 detail = json.dumps({
                         'domain': domain_name,
                         'msg': result['msg'],

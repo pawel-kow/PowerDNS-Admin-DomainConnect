@@ -26,7 +26,7 @@ from ..models.domain_user import DomainUser
 from ..models.account_user import AccountUser
 from .admin import extract_changelogs_from_history
 from ..decorators import history_access_required
-from .domainconnect import dc_zone_page_context
+from .domainconnect import dc_zone_page_context, dc_record_edit
 domain_bp = Blueprint('domain',
                       __name__,
                       template_folder='templates',
@@ -701,8 +701,9 @@ def record_apply(domain_name):
                     'Zone name {0} does not exist'.format(pretty_domain_name(domain_name))
                 }), 404)
 
+        submitted_record, dc_comments = dc_record_edit(domain_name, submitted_record, jdata)
         r = Record()
-        result = r.apply(domain_name, submitted_record)
+        result = r.apply(domain_name, submitted_record, dc_comments=dc_comments)
         if result['status'] == 'ok':
             history = History(
                 msg='Apply record changes to zone {0}'.format(pretty_domain_name(domain_name)),

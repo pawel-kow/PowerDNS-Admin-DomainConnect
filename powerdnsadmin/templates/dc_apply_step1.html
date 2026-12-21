@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% import 'dc_apply_macros.html' as dc %}
-{% set page_title = 'Domain Connect apply: ' ~ (domain.name | pretty_domain_name) %}
+{% set page_title = ('Domain Connect remove: ' if dc_remove else 'Domain Connect apply: ') ~ (domain.name | pretty_domain_name) %}
+{% set after_label = 'Zone after removal' if dc_remove else 'Zone after apply' %}
 {% set page_subtitle = 'Provider: ' ~ providerName ~ ' (' ~ providerId ~ '), Service: ' ~ serviceName ~ ' (' ~ serviceId ~ ')' %}
 {% set breadcrumb_items = [{'label': 'Zone'}, {'label': domain.name | pretty_domain_name, 'url': url_for('domain.domain', domain_name=domain.name)}] %}
-{% block title %}<title>DC Apply {{ domain.name | pretty_domain_name }} - {{ SITE_NAME }}</title>{% endblock %}
+{% block title %}<title>DC {{ 'Remove' if dc_remove else 'Apply' }} {{ domain.name | pretty_domain_name }} - {{ SITE_NAME }}</title>{% endblock %}
 
 {% block content %}
     <section class="content">
@@ -43,7 +44,7 @@
                             aria-expanded="false" aria-controls="dc_current_zone">Show / hide current zone</button>
                     <button type="button" class="btn btn-outline-secondary" id="dc_toggle_final"
                             data-bs-toggle="collapse" data-bs-target="#dc_final_zone"
-                            aria-expanded="false" aria-controls="dc_final_zone">Show / hide zone after apply</button>
+                            aria-expanded="false" aria-controls="dc_final_zone">Show / hide {{ after_label | lower }}</button>
                 </p>
                 <div class="collapse" id="dc_current_zone">
                     <div class="card card-outline card-secondary shadow mb-3">
@@ -53,15 +54,23 @@
                 </div>
                 <div class="collapse" id="dc_final_zone">
                     <div class="card card-outline card-secondary shadow mb-3">
-                        <div class="card-header"><h3 class="card-title">Zone after apply</h3></div>
+                        <div class="card-header"><h3 class="card-title">{{ after_label }}</h3></div>
                         <div class="card-body table-responsive">{{ dc.final_zone_table(view) }}</div>
                     </div>
                 </div>
 
                 <p>
-                    <a href="{{ dc_finalize_link }}" class="btn btn-warning" id="dc_apply">
-                        <i class="fa-solid fa-save"></i>&nbsp;Apply template
-                    </a>
+                    {% if dc_remove %}
+                        <a href="{{ dc_finalize_link }}" class="btn btn-danger" id="dc_remove">
+                            <i class="fa-solid fa-trash"></i>&nbsp;Remove template
+                        </a>
+                        <a href="{{ url_for('domain.domain', domain_name=domain.name) }}"
+                           class="btn btn-outline-secondary ms-2" id="dc_cancel">Cancel</a>
+                    {% else %}
+                        <a href="{{ dc_finalize_link }}" class="btn btn-warning" id="dc_apply">
+                            <i class="fa-solid fa-save"></i>&nbsp;Apply template
+                        </a>
+                    {% endif %}
                 </p>
             {% else %}
                 <div class="alert alert-danger" role="alert">Domain Connect error: {{ dc_error }}</div>

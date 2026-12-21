@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% import 'dc_apply_macros.html' as dc %}
-{% set page_title = ('Error in Domain Connect apply: ' if dc_error else 'Domain Connect successfully applied: ') ~ (domain.name | pretty_domain_name) %}
+{% set page_title = ((('Error in Domain Connect remove: ' if dc_error else 'Domain Connect template removed: ') if dc_remove
+                       else ('Error in Domain Connect apply: ' if dc_error else 'Domain Connect successfully applied: '))
+                      ~ (domain.name | pretty_domain_name)) %}
 {% set page_subtitle = 'Provider: ' ~ providerName ~ ' (' ~ providerId ~ '), Service: ' ~ serviceName ~ ' (' ~ serviceId ~ ')' %}
 {% set breadcrumb_items = [{'label': 'Zone'}, {'label': domain.name | pretty_domain_name, 'url': url_for('domain.domain', domain_name=domain.name)}] %}
-{% block title %}<title>DC Apply {{ domain.name | pretty_domain_name }} - {{ SITE_NAME }}</title>{% endblock %}
+{% block title %}<title>DC {{ 'Remove' if dc_remove else 'Apply' }} {{ domain.name | pretty_domain_name }} - {{ SITE_NAME }}</title>{% endblock %}
 
 {% block content %}
     <section class="content">
@@ -11,10 +13,13 @@
             {% if not dc_error %}
                 {{ dc.templates_section(view.templates) }}
                 <div class="card card-outline card-primary shadow mb-3">
-                    <div class="card-header"><h3 class="card-title">Zone after apply</h3></div>
+                    <div class="card-header"><h3 class="card-title">{{ 'Zone after removal' if dc_remove else 'Zone after apply' }}</h3></div>
                     <div class="card-body table-responsive">{{ dc.final_zone_table(view) }}</div>
                 </div>
-                {% if dc_redirect_link %}
+                {% if dc_remove %}
+                    <a href="{{ url_for('domain.domain', domain_name=domain.name) }}" class="btn btn-primary"
+                       id="dc_back_to_zone"><i class="fa-solid fa-arrow-left"></i>&nbsp;Back to the zone</a>
+                {% elif dc_redirect_link %}
                     <a href="{{ dc_redirect_link }}" class="btn btn-warning">
                         <i class="fa-solid fa-arrow-left"></i>&nbsp;Back to {{ providerName }}
                     </a>

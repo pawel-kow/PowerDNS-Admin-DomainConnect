@@ -143,17 +143,49 @@ async function apply(page, provider, service, query, prefix, expectChanged) {
   // the owner badges are shown in the Comment cell
   const cellIndex = await spf.evaluate(e => e.closest('td').cellIndex);
   if (cellIndex !== 5) throw new Error(`owner badge in cell ${cellIndex}, not in Comment`);
-  // editing the record shows its comment only, not the badges (the upstream
-  // editor puts Cancel into the hidden column, so leave by reloading)
+  // editing the record shows its comment only, not the badges; Save and
+  // Cancel are both shown, Cancel restores the row
   const spfRow = page.locator('#tbl_records tr', { hasText: 'v=spf1' });
   await spfRow.locator('.button_edit').click();
   const comment = await page.locator('#record_comment').inputValue();
   if (comment !== '') throw new Error(`comment field holds "${comment}"`);
+  await page.locator('#tbl_records .button_cancel').waitFor({ state: 'visible' });
   await shot(page, 'zone-2-editing-owned-record');
-  console.log('edit check: comment field empty');
-  await page.reload();
-  await page.waitForLoadState('networkidle');
+  console.log('edit check: comment field empty, Cancel shown');
+  await page.click('#tbl_records .button_cancel');
+  await page.locator('#record_comment').waitFor({ state: 'detached' });
   await hoverShot(page, spf, 'zone-2-hover-owner');
+
+  // --- Remove a template from the zone page ---
+  await page.locator('#tbl_dc_zone_templates tr', { hasText: 'campaigns' })
+    .locator('.dc-template-remove').click();
+  await page.locator('#dc_remove').waitFor();
+  await shot(page, 'remove-1-confirm');
+  await page.click('#dc_remove');
+  await page.locator('#dc_back_to_zone').waitFor();
+  await shot(page, 'remove-2-removed');
+  await page.click('#dc_back_to_zone');
+  await page.locator('#tbl_records').waitFor();
+  await page.waitForLoadState('networkidle');
+  await shot(page, 'zone-3-after-remove');
+
+  // --- Delete a template's record by hand: asked what to do with the template ---
+  const mxRow = page.locator('#tbl_records tr', { hasText: 'mx1.mailservice.example' });
+  await mxRow.locator('.button_delete').click();
+  await page.click('#button_delete_confirm');
+  await page.click('.button_apply_changes');
+  await page.click('#button_apply_confirm');
+  await page.locator('#dc_modal_edit_check.show').waitFor();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${OUT}/edit-1-confirm-template-removal.png` });
+  await page.click('#dc_edit_cascade');
+  await page.waitForURL(u => true);
+  await page.waitForTimeout(3000);
+  await page.waitForLoadState('networkidle');
+  await shot(page, 'edit-2-after-cascade');
+  const left = await page.locator('#tbl_dc_zone_templates').count();
+  if (left !== 0) throw new Error('templates card still shown after the cascade');
+  console.log('edit check: templates removed with the record');
 
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });

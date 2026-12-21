@@ -25,6 +25,7 @@
                         <th>Host</th>
                         <th>Groups</th>
                         <th>Records</th>
+                        {% if domain.type != 'Slave' %}<th></th>{% endif %}
                     </tr>
                     </thead>
                     <tbody>
@@ -35,6 +36,12 @@
                             <td>{{ t.host or '@' }}</td>
                             <td>{{ t.groups | join(', ') }}</td>
                             <td>{{ t.records }}</td>
+                            {% if domain.type != 'Slave' %}
+                                <td><a class="btn btn-sm btn-outline-danger dc-template-remove"
+                                       href="{{ url_for('domainconnect.dc_zone_template_remove', domain_name=domain.name,
+                                                        providerId=t.providerId, serviceId=t.serviceId, host=t.host) }}">
+                                    <i class="fa-solid fa-trash"></i>&nbsp;Remove</a></td>
+                            {% endif %}
                         </tr>
                     {% endfor %}
                     </tbody>
@@ -98,5 +105,89 @@
                 showOwners();
             })();
         </script>
+        {{ _edit_check() }}
     {% endif %}
+{% endmacro %}
+
+{# Before the record editor saves (custom.js applyRecordChanges), ask the
+   server which templates the changes break (routes/domainconnect
+   dc_zone_edit_check). If any, the user chooses: remove them too
+   (_dc_cascade), keep them and save only the changes, or cancel. #}
+{% macro _edit_check() %}
+    <div class="modal fade" id="dc_modal_edit_check" tabindex="-1" aria-labelledby="dc_modal_edit_check_title"
+         aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="dc_modal_edit_check_title">Domain Connect templates affected</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p>Your changes remove or change records that these templates need:</p>
+                    <ul id="dc_edit_check_templates"></ul>
+                    <div id="dc_edit_check_records_box">
+                        <p>Removing the templates also makes these record changes:</p>
+                        <ul id="dc_edit_check_records" class="font-monospace small"></ul>
+                    </div>
+                    <p class="mb-0 text-body-secondary small">If you keep the templates, they stay listed as
+                        applied without the records you removed or changed.</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"
+                            id="dc_edit_cancel">Cancel</button>
+                    <button type="button" class="btn btn-warning" id="dc_edit_ignore">Keep the templates, save my
+                        changes only</button>
+                    <button type="button" class="btn btn-danger" id="dc_edit_cascade">Remove the templates too</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script>
+        (function () {
+            if (typeof applyRecordChanges !== 'function') return;
+            var saveChanges = applyRecordChanges;
+            var checkUrl = {{ url_for('domainconnect.dc_zone_edit_check', domain_name=domain.name) | tojson }};
+            function item(text, title) {
+                var li = document.createElement('li');
+                li.textContent = text;
+                if (title) { li.title = title; }
+                return li;
+            }
+            applyRecordChanges = function (data, domain) {
+                $.ajax({
+                    type: 'POST', url: checkUrl, data: JSON.stringify(data), dataType: 'json',
+                    contentType: 'application/json; charset=utf-8',
+                    headers: {'X-CSRFToken': data._csrf_token}
+                }).done(function (res) {
+                    if (!res.templates || !res.templates.length) {
+                        saveChanges(data, domain);
+                        return;
+                    }
+                    var templates = $('#dc_edit_check_templates').empty();
+                    res.templates.forEach(function (t) {
+                        templates.append(item(t.providerName + ': ' + t.serviceName + ' (host ' + (t.host || '@') + ')',
+                            t.providerId + '/' + t.serviceId + ', instance ' + t.id));
+                    });
+                    var records = $('#dc_edit_check_records').empty();
+                    res.records.forEach(function (r) {
+                        records.append(item(r.change + ' ' + r.name + ' ' + r.type + ' ' +
+                            (r.change === 'change' ? r.before_data + ' \u2192 ' + r.data : r.data)));
+                    });
+                    $('#dc_edit_check_records_box').toggle(res.records.length > 0);
+                    var modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('dc_modal_edit_check'));
+                    $('#dc_edit_cascade').off('click').on('click', function () {
+                        modal.hide();
+                        saveChanges($.extend({}, data, {'_dc_cascade': true}), domain);
+                    });
+                    $('#dc_edit_ignore').off('click').on('click', function () {
+                        modal.hide();
+                        saveChanges($.extend({}, data, {'_dc_cascade': false}), domain);
+                    });
+                    modal.show();
+                }).fail(function () {
+                    saveChanges(data, domain);
+                });
+            };
+        })();
+    </script>
 {% endmacro %}
