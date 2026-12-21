@@ -181,7 +181,9 @@ def test_apply_redirects_to_login_and_back_with_parameters(app, client,
     assert client.get('/login').location.endswith(url)
 
 
-def test_apply_template_to_zone(app, client, template_folder, zone):
+def test_apply_template_to_zone(app, client, template_folder, zone,
+                                monkeypatch):
+    monkeypatch.setitem(app.config, 'DC_TRACK_TEMPLATES', True)
     login(app, client)
 
     preview = client.get(
@@ -228,7 +230,7 @@ def test_apply_tracks_template_ownership_in_comments(app, client,
                                                      template_folder, zone,
                                                      monkeypatch):
     from powerdnsadmin.lib.dc_ownership import parse_dc_comment, record_id
-    # Template tracking is on by default
+    monkeypatch.setitem(app.config, 'DC_TRACK_TEMPLATES', True)
     with app.app_context():
         api = (f"{Setting().get('pdns_api_url')}"
                f'/api/v1/servers/localhost/zones/{ZONE}.')
