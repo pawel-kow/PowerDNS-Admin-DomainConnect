@@ -39,7 +39,7 @@ docker compose -f docker/docker-compose-test.yml up --build --abort-on-container
 python -W error::SyntaxWarning -m compileall -q powerdnsadmin tests    # checked by CI
 ```
 
-In the dev container, run single suites through the test stack: `docker compose -f docker/docker-compose-test.yml run --rm python-tests tests/unit` (paths after the service name replace the default of all suites). Rebuild the image (`... build -q python-tests`) after code changes, because the code is copied into it. Suites in the same compose project share one database, so run them one after another; two projects in parallel (`-p`) did not work. When Docker runs out of space, `docker builder prune -f` frees the build cache of these rebuilds.
+In the dev container, run single suites through the test stack: `docker compose -f docker/docker-compose-test.yml run --rm python-tests tests/unit` (paths after the service name replace the default of all suites). Rebuild the image (`... build -q python-tests`) after code changes, because the code is copied into it. Suites in the same compose project share one database, so run them one after another; two projects in parallel (`-p`) did not work. When Docker runs out of space, `docker builder prune -f` frees the build cache of these rebuilds. `compose run --rm` leaves the test stack's MySQL and PowerDNS running; the dev container has little memory (about 1.6 GB), so stop them (`docker compose -f docker/docker-compose-test.yml down -v`) before the browser checks, which start a second MySQL: otherwise the host swaps, page loads time out and container DNS lookups fail.
 
 ### Browser checks (Playwright)
 
