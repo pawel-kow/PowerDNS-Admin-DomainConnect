@@ -248,15 +248,18 @@ def test_apply_tracks_template_ownership_in_comments(app, client,
         finalize = unescape(re.search(r'href="([^"]+apply-finalize[^"]+)"', body)[1])
         body = client.get(finalize).get_data(as_text=True)
         assert 'Domain Connect error' not in body, body
+        return re.search(r'_dc_instance=([^&]+)', finalize)[1]
 
     login(app, client)
-    apply('192.0.2.8')
+    instance = apply('192.0.2.8')
 
     dc = [c for c in comments(f'{ZONE}.', 'A') if c['account'] == 'domainconnect']
     assert len(dc) == 1
     ownership = parse_dc_comment(dc[0]['content'])
     entries = ownership[record_id(f'{ZONE}.', 'A', '192.0.2.8')]
     assert [(e['providerId'], e['serviceId']) for e in entries] == [(PROVIDER, SERVICE)]
+    # The instance id is the one chosen for the consent screen
+    assert entries[0]['id'] == instance
     srv = [c for c in comments(f'_sip._tcp.voip.{ZONE}.', 'SRV')
            if c['account'] == 'domainconnect']
     assert record_id(f'_sip._tcp.voip.{ZONE}.', 'SRV', '10 20 443 sip.example.net.') \
@@ -348,9 +351,10 @@ def test_apply_preview_shows_changed_records(app, client, template_folder,
     assert final_zone(result) == final_zone(body)
     assert '<th>Owner</th>' in final_zone(result)
     # Owners are named by the template's provider and service names, the ids
-    # are shown on hover
-    assert f'title="{PROVIDER}/{SERVICE}">Example Provider: Website</span>' \
-        in final_zone(result)
+    # (with the instance id chosen for the consent screen) are shown on hover
+    instance = re.search(r'_dc_instance=([^&]+)', finalize)[1]
+    assert (f'title="{PROVIDER}/{SERVICE}, instance {instance}">'
+            'Example Provider: Website</span>') in final_zone(result)
 
 
 def test_free_editor_keeps_entered_values_after_a_template_error(client,

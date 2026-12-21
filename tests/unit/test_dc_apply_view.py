@@ -58,7 +58,7 @@ def test_owner_badges_name_the_template_and_show_the_ids_on_hover():
     assert texts(badges) == ['pre-existing', 'Provider: Service',
                              'Provider: Service (host www) [group g]', 'q/t']
     assert [b['title'] for b in badges[1:]] == [
-        'p/s', 'p/s (host www) [group g]', 'q/t']
+        'p/s, instance i1', 'p/s (host www) [group g], instance i2', 'q/t, instance i3']
 
 
 def test_owner_badges_without_names_show_the_ids():

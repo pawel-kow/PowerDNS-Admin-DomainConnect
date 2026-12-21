@@ -20,8 +20,7 @@ def owner_badges(entries, template_names=None):
     ``Mail Service: Hosted Mail``, when ``template_names(providerId,
     serviceId)`` returns them (a dict with ``providerName`` / ``serviceName``),
     else by the ids, e.g. ``mailservice.example/mail``. The title (shown on
-    hover) holds the ids (not the instance id, which the library makes anew
-    when finalize recomputes the apply). Both mention the host and group
+    hover) holds the ids and the instance id. Both mention the host and group
     if there are any. A ``preExisting`` entry is ``pre-existing``.
     """
     badges = []
@@ -43,7 +42,10 @@ def owner_badges(entries, template_names=None):
             suffix += f" (host {entry['host']})"
         if entry.get('groupId'):
             suffix += f" [group {entry['groupId']}]"
-        badges.append({'text': text + suffix, 'title': ids + suffix})
+        title = ids + suffix
+        if entry.get('id'):
+            title += f", instance {entry['id']}"
+        badges.append({'text': text + suffix, 'title': title})
     return badges
 
 

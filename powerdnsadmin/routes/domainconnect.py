@@ -39,6 +39,7 @@ from domainconnectzone.v2 import DomainConnect, DomainConnectTemplates
 
 from flask_wtf.csrf import generate_csrf, validate_csrf
 import secrets
+import uuid
 import string
 
 DEFAULT_TEMPLATE = {
@@ -295,10 +296,29 @@ def dc_can_access_domain(domain_name):
     return True
 
 
-def _compute_apply(provider_id, service_id, domain_name, host, params):
+# Query parameter of the finalize link that carries the template instance id
+# chosen for the consent screen, so that finalize applies exactly what was shown
+DC_INSTANCE_PARAM = '_dc_instance'
+
+
+def _instance_id(requested, ownership):
+    """The template instance id for an apply: ``requested`` (from the finalize
+    link) if it is a uuid not used yet in the zone, else a new uuid."""
+    try:
+        requested = str(uuid.UUID(requested)) if requested else None
+    except ValueError:
+        requested = None
+    used = {e.get('id') for entries in ownership.values() for e in entries or []}
+    return requested if requested and requested not in used else str(uuid.uuid4())
+
+
+def _compute_apply(provider_id, service_id, domain_name, host, params, instance_id=None):
     """Load the zone and the template and compute the apply. Returns a dict
-    with domain, records, dc (template), tracking, result (ApplyResult or
-    None), view (DcApplyView or None) and dc_error."""
+    with domain, records, dc (template), tracking, instance_id, result
+    (ApplyResult or None), view (DcApplyView or None) and dc_error.
+
+    ``instance_id`` is the template instance id to use (see _instance_id); the
+    library keeps the previous one on a group re-apply."""
     domain = Domain.query.filter(Domain.name == domain_name).first()
     if not domain:
         abort(404)
@@ -317,13 +337,15 @@ def _compute_apply(provider_id, service_id, domain_name, host, params):
     current_app.logger.debug(f'transformed RRs: {dc_records}')
 
     dc = load_dc_template(provider_id, service_id)
+    instance_id = _instance_id(instance_id, ownership)
     state = {'domain': domain, 'records': records, 'dc': dc, 'tracking': tracking,
-             'result': None, 'view': None, 'dc_error': None}
+             'instance_id': instance_id, 'result': None, 'view': None, 'dc_error': None}
     try:
         result = dc.apply_template(dc_records, domain_name, host, params,
                                    group_ids=group_ids,
                                    query_string=query_string,
-                                   multi_aware=tracking)
+                                   multi_aware=tracking,
+                                   unique_id=instance_id)
         current_app.logger.debug(f'template apply result: {result}')
         state['result'] = result
         state['view'] = apply_view(domain_name, records, ownership, apply_result_changes(result),
@@ -350,11 +372,14 @@ def _apply_page_context(provider_id, service_id, state):
 @can_access_domain
 def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
     current_app.logger.debug(f'dc_sync_ux_apply_do {provider_id} {service_id} {domain_name} {params}')
+    params.pop(DC_INSTANCE_PARAM, None)
     state = _compute_apply(provider_id, service_id, domain_name, host, params)
+    query_string = strip_query_param(request.query_string.decode('ascii'), DC_INSTANCE_PARAM)
     return render_template('dc_apply_step1.html',
                            **_apply_page_context(provider_id, service_id, state),
                            dc_finalize_link=f'{url_for("domainconnect.dc_sync_ux_apply_finalize", provider_id=provider_id, service_id=service_id)}'
-                                            f'?{request.query_string.decode("ascii")}'
+                                            f'?{query_string}'
+                                            f'&{DC_INSTANCE_PARAM}={state["instance_id"]}'
                                             f'&_csrf={generate_csrf()}'
                            )
 
@@ -363,11 +388,12 @@ def extract_domain_connect_params(params):
     """Return the group ids and the query string of the apply request.
 
     The query string is passed on as received, with ``sig`` and ``key``, so
-    that the library can verify the signature over it. Only ``_csrf``, which
-    the finalize link adds, is removed.
+    that the library can verify the signature over it. Only ``_csrf`` and
+    ``_dc_instance``, which the finalize link adds, are removed.
     """
     group_ids = params['groupId'].split(',') if params.get('groupId') else None
-    query_string = strip_query_param(request.query_string.decode('utf-8'), '_csrf')
+    query_string = strip_query_param(
+        strip_query_param(request.query_string.decode('utf-8'), '_csrf'), DC_INSTANCE_PARAM)
     return group_ids, query_string
 
 
@@ -428,7 +454,9 @@ def dc_sync_ux_apply_finalize(provider_id, service_id):
 @can_access_domain
 def dc_sync_ux_apply_do_finalize(provider_id, service_id, domain_name, host, params):
     current_app.logger.debug(f'dc_sync_ux_apply_do_finalize {provider_id} {service_id} {domain_name} {params}')
-    state = _compute_apply(provider_id, service_id, domain_name, host, params)
+    params = dict(params)
+    instance_id = params.pop(DC_INSTANCE_PARAM, None)
+    state = _compute_apply(provider_id, service_id, domain_name, host, params, instance_id)
     if state['result'] is not None:
         try:
             result = state['result']

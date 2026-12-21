@@ -32,9 +32,14 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   removed. The result screen (`dc_apply_step2.html`) shows the template operations, then
   the same table. Both zone tables have an Owner column when any record has an owner.
 - Owner badges name the template by its `providerName: serviceName`, looked up in the
-  template folder (ids if the template is not there); the ids are the badge's title,
-  shown on hover. The instance id is not shown: finalize recomputes the apply and the
-  library then makes a new one.
+  template folder (ids if the template is not there); the ids and the instance id are the
+  badge's title, shown on hover.
+- The consent screen chooses the template instance id (a uuid) and passes it to finalize
+  in the `_dc_instance` parameter of the Apply link; both screens call `apply_template`
+  with it as `unique_id`, so finalize applies what was shown. Finalize takes it only if
+  it is a uuid not used in the zone yet. `_dc_instance` and `_csrf` are removed from the
+  query string before the signature check. On a group re-apply the library keeps the
+  previous instance id instead.
 - Changes reported by the library are shown as they are; there is no own pairing logic.
   Changes of the ownership metadata only are not shown.
 
@@ -73,7 +78,8 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   (`_submitted_variables`).
 
 ## Tests
-- Unit: `test_dc_utils.py`, `test_dc_apply_view.py` (also `zone_templates`), `test_dc_ownership.py`, `test_record.py`, `test_settings.py`.
+- Unit: `test_dc_utils.py`, `test_dc_apply_view.py` (also `zone_templates`),
+  `test_dc_instance_id.py`, `test_dc_ownership.py`, `test_record.py`, `test_settings.py`.
 - Integration (`test_domainconnect.py`): apply, tracking on and off, re-apply, changed
   records in the preview, consent screen layout and identical zone table on both screens, template list on
   the zone page (shown with tracking, not without),
@@ -84,7 +90,7 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   non-SPF TXT record at `@`; the first apply replaces the zone's MX, shown as a change.
   Each preview is taken collapsed and fully expanded (`-preview-expanded`); the script
   logs the text and title of an owner badge.
-- Last full run: unit + Domain Connect integration 349 passed; other integration + smoke
+- Last full run: unit + Domain Connect integration 355 passed; other integration + smoke
   133 passed (before the editor / preview / consent screen changes, which touch only
   Domain Connect code).
 
@@ -97,7 +103,8 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
     removal makes incomplete (issue text drafted, not yet filed). Today a record
     deleted by hand only loses its own ownership; the template stays listed;
   - keep the instance id on a multi-aware re-apply without `groupId` (issue text drafted,
-    not yet filed: no access from this session);
+    not yet filed: no access from this session). The app could do it itself by passing
+    the previous instance id as `unique_id`; decided against for now;
   - SPF change pairing: when an SPFM template adds another TXT record at the same name,
     the merged SPF record is reported as delete + create instead of a change (pairing rule
     3 sees two created TXT records). Seen in the first apply of the browser flow.
