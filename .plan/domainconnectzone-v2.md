@@ -20,8 +20,8 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
 - What both apply screens show is built by `lib/dc_apply_view.apply_view`
   (`DcApplyView`), the tables are macros in `templates/dc_apply_macros.html`. Same in both
   tracking modes.
-- Consent screen (`dc_apply_step1.html`), top to bottom: template operations (templates
-  added / updated / removed; the applied one is always listed, as added without tracking),
+- Consent screen (`dc_apply_step1.html`), top to bottom: template operations
+  (templates by provider and service names, ids on hover; added / updated / removed; the applied one is always listed, as added without tracking),
   record changes (summary line, then add / change (before / after, from
   `ApplyResult.changed`) / delete tables in a collapsible block), buttons to show the
   current zone and the zone after the apply (both hidden by default), Apply button.
@@ -60,15 +60,23 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   `dc_comments_for_zone` on finalize; an RRset whose ownership changed without record
   changes gets a comments-only REPLACE.
 
+### Zone page (`routes/domain.py`, `domain.html`)
+- With template tracking on and any record owned by a template, a "Domain Connect
+  templates" card above the record list lists the applied templates
+  (`dc_apply_view.zone_templates`): provider and service names (ids on hover), host,
+  group ids, number of records owned.
+- No remove action yet: the library has no public operation for it (see open points).
+
 ### Template editor
 - Default template: SRV protocol `_tcp`, MX target a host name.
 - After a template error the entered domain, host, variables and groups are kept
   (`_submitted_variables`).
 
 ## Tests
-- Unit: `test_dc_utils.py`, `test_dc_apply_view.py`, `test_dc_ownership.py`, `test_record.py`, `test_settings.py`.
+- Unit: `test_dc_utils.py`, `test_dc_apply_view.py` (also `zone_templates`), `test_dc_ownership.py`, `test_record.py`, `test_settings.py`.
 - Integration (`test_domainconnect.py`): apply, tracking on and off, re-apply, changed
-  records in the preview, consent screen layout and identical zone table on both screens,
+  records in the preview, consent screen layout and identical zone table on both screens, template list on
+  the zone page (shown with tracking, not without),
   editor keeps values after an error. Every test sets
   `DC_TRACK_TEMPLATES` explicitly.
 - Browser: `docker/browser-test/dc-ux/run.sh` (see "Browser checks" in `Agents.MD`) takes
@@ -76,13 +84,18 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   non-SPF TXT record at `@`; the first apply replaces the zone's MX, shown as a change.
   Each preview is taken collapsed and fully expanded (`-preview-expanded`); the script
   logs the text and title of an owner badge.
-- Last full run: unit + Domain Connect integration 347 passed; other integration + smoke
+- Last full run: unit + Domain Connect integration 349 passed; other integration + smoke
   133 passed (before the editor / preview / consent screen changes, which touch only
   Domain Connect code).
 
 ## Open points
 - Replace the commit pin by a release tag once the library publishes one.
 - Upstream (DomainConnectApplyZone), to raise there rather than work around here:
+  - public API to remove an applied template instance, returning an `ApplyResult`
+    (issue text drafted, not yet filed); needed for a remove button on the zone page;
+  - removing a record with ownership cascade: drop the template instances the
+    removal makes incomplete (issue text drafted, not yet filed). Today a record
+    deleted by hand only loses its own ownership; the template stays listed;
   - keep the instance id on a multi-aware re-apply without `groupId` (issue text drafted,
     not yet filed: no access from this session);
   - SPF change pairing: when an SPFM template adds another TXT record at the same name,

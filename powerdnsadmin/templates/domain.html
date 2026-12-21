@@ -108,6 +108,37 @@
         <div class="container-fluid">
             <div class="row">
                 <div class="col-12">
+                    {% if dc_templates %}
+                        <div class="card card-outline card-primary shadow mb-3" id="dc-zone-templates">
+                            <div class="card-header">
+                                <h3 class="card-title">Domain Connect templates</h3>
+                            </div>
+                            <div class="card-body table-responsive">
+                                <table class="table table-bordered table-sm mb-0" id="tbl_dc_zone_templates">
+                                    <thead>
+                                    <tr>
+                                        <th>Provider</th>
+                                        <th>Service</th>
+                                        <th>Host</th>
+                                        <th>Groups</th>
+                                        <th>Records</th>
+                                    </tr>
+                                    </thead>
+                                    <tbody>
+                                    {% for t in dc_templates %}
+                                        <tr>
+                                            <td title="{{ t.providerId }}">{{ t.providerName }}</td>
+                                            <td title="{{ t.serviceId }}">{{ t.serviceName }}</td>
+                                            <td>{{ t.host or '@' }}</td>
+                                            <td>{{ t.groups | join(', ') }}</td>
+                                            <td>{{ t.records }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    {% endif %}
                     <div class="card" id="zone-editor-card">
                         <div class="card-header">
                             <h3 class="card-title" id="zone-editor-heading" tabindex="-1">Zone Editor</h3>

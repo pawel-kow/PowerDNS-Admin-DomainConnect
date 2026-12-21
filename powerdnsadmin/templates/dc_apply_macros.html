@@ -23,8 +23,8 @@
                     <tr class="dc-template-{{ t.operation }}">
                         <td><span class="badge text-bg-{{ css }}">{{ t.operation | capitalize }}</span>
                             {% if t.applied %}<span class="text-body-secondary small">(this template)</span>{% endif %}</td>
-                        <td>{{ t.providerId }}</td>
-                        <td>{{ t.serviceId }}</td>
+                        <td title="{{ t.providerId }}">{{ t.providerName }}</td>
+                        <td title="{{ t.serviceId }}">{{ t.serviceName }}</td>
                         <td>{{ t.host or '@' }}</td>
                     </tr>
                 {% endfor %}

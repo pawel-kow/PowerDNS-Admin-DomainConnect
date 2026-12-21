@@ -128,7 +128,10 @@ def apply_view(domain_name, current_records, ownership, changes, provider_id, se
             operation = 'removed'
         else:
             operation = 'added'
+        names = (template_names(key[0], key[1]) if template_names else None) or {}
         templates.append({'providerId': key[0], 'serviceId': key[1], 'host': key[2],
+                          'providerName': names.get('providerName') or key[0],
+                          'serviceName': names.get('serviceName') or key[1],
                           'operation': operation, 'applied': key == applied})
     templates.sort(key=lambda t: (not t['applied'], t['operation'], t['providerId']))
 
@@ -141,3 +144,27 @@ def apply_view(domain_name, current_records, ownership, changes, provider_id, se
 
     show_owner = any(row['owners'] for row in current_zone + final_zone)
     return DcApplyView(templates, current_zone, final_zone, show_owner, show_details)
+
+
+def zone_templates(ownership, template_names=None):
+    """The templates applied to a zone, from its ownership map ``{record id:
+    _dc2}``: one entry per provider, service and host, with the names (ids if
+    unknown), the group ids and the number of records it owns."""
+    templates = {}
+    for entries in ownership.values():
+        for entry in entries or []:
+            if entry.get('preExisting') or not entry.get('providerId'):
+                continue
+            key = _instance_key(entry)
+            t = templates.setdefault(key, {'groups': set(), 'records': 0})
+            t['records'] += 1
+            if entry.get('groupId'):
+                t['groups'].add(entry['groupId'])
+    result = []
+    for key, t in sorted(templates.items()):
+        names = (template_names(key[0], key[1]) if template_names else None) or {}
+        result.append({'providerId': key[0], 'serviceId': key[1], 'host': key[2],
+                       'providerName': names.get('providerName') or key[0],
+                       'serviceName': names.get('serviceName') or key[1],
+                       'groups': sorted(t['groups']), 'records': t['records']})
+    return result

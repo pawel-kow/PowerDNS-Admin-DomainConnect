@@ -67,6 +67,9 @@ async function apply(page, provider, service, query, prefix, expectChanged) {
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
+  // generous: the app is slow on a busy host
+  page.setDefaultTimeout(90000);
+  page.setDefaultNavigationTimeout(90000);
   page.on('pageerror', e => console.log('pageerror', e.message));
 
   // --- Free online editor: edit, check and test a template ---

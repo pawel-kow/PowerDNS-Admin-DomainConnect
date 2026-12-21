@@ -26,6 +26,9 @@ from ..models.domain_user import DomainUser
 from ..models.account_user import AccountUser
 from .admin import extract_changelogs_from_history
 from ..decorators import history_access_required
+from ..lib.dc_ownership import zone_ownership
+from ..lib.dc_apply_view import zone_templates
+from .domainconnect import template_names
 domain_bp = Blueprint('domain',
                       __name__,
                       template_folder='templates',
@@ -124,6 +127,11 @@ def domain(domain_name):
     else:
         editable_records = reverse_records_allow_to_edit
 
+    # Domain Connect templates applied to the zone (template tracking only)
+    dc_templates = []
+    if Setting().get('dc_track_templates'):
+        dc_templates = zone_templates(zone_ownership(rrsets), template_names())
+
     # catalog zone
     catalog_members = None
     if domain.type == 'Producer':
@@ -137,6 +145,7 @@ def domain(domain_name):
                            ttl_options=ttl_options,
                            current_user=current_user,
                            catalog_members=catalog_members,
+                           dc_templates=dc_templates,
                            domain_name_safe=urllib.parse.quote_plus(domain_name),
                            allow_user_view_history=Setting().get('allow_user_view_history'))
 

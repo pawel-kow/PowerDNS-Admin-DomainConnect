@@ -276,6 +276,12 @@ def test_apply_tracks_template_ownership_in_comments(app, client,
     assert page.status_code == 200
     assert entries[0]['id'] not in page.get_data(as_text=True)
 
+    # The zone page lists the applied template above the records
+    body = page.get_data(as_text=True)
+    templates = body.split('id="dc-zone-templates"', 1)[1].split('id="zone-editor-card"', 1)[0]
+    assert f'<td title="{PROVIDER}">Example Provider</td>' in templates
+    assert f'<td title="{SERVICE}">Website</td>' in templates
+
 
 def test_apply_without_template_tracking_writes_no_ownership(app, client,
                                                              template_folder,
@@ -297,6 +303,7 @@ def test_apply_without_template_tracking_writes_no_ownership(app, client,
     rrsets = requests.get(api, headers=headers, timeout=10).json()['rrsets']
     assert not [c for r in rrsets for c in r['comments']
                 if c['account'] == 'domainconnect']
+    assert 'id="dc-zone-templates"' not in client.get(f'/domain/{ZONE}').get_data(as_text=True)
 
 
 def test_apply_preview_shows_changed_records(app, client, template_folder,
@@ -328,7 +335,9 @@ def test_apply_preview_shows_changed_records(app, client, template_folder,
     assert body.index('id="dc_templates"') < body.index('id="dc_record_changes"') \
         < body.index('id="dc_current_zone"') < body.index('id="dc_apply"')
     templates = body.split('id="dc_templates"', 1)[1].split('id="dc_record_changes"', 1)[0]
-    assert 'Added' in templates and SERVICE in templates
+    assert 'Added' in templates
+    assert f'<td title="{PROVIDER}">Example Provider</td>' in templates
+    assert f'<td title="{SERVICE}">Website</td>' in templates
 
     # The result page shows the same zone table as the preview
     def final_zone(page):

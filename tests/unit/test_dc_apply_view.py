@@ -1,7 +1,7 @@
 import pytest
 from domainconnectzone.v2 import DomainConnect
 
-from powerdnsadmin.lib.dc_apply_view import apply_view, owner_badges
+from powerdnsadmin.lib.dc_apply_view import apply_view, owner_badges, zone_templates
 from powerdnsadmin.lib.dc_ownership import record_id
 from powerdnsadmin.lib.dc_utils import apply_result_changes, transform_records_to_dc_format
 from powerdnsadmin.models import RecordEntry
@@ -26,12 +26,13 @@ def entry(name, type_, data, ttl=600):
                        data=data, comment='', is_allowed_edit=True)
 
 
-def view_of(template, records, ownership, tracking=True):
+def view_of(template, records, ownership, tracking=True, template_names=None):
     dc_records = transform_records_to_dc_format(DOMAIN, records, ownership)
     result = DomainConnect(template=template).apply_template(
         dc_records, DOMAIN, '', {}, multi_aware=tracking)
     return apply_view(DOMAIN, records, ownership, apply_result_changes(result),
-                      template['providerId'], template['serviceId'], '', tracking)
+                      template['providerId'], template['serviceId'], '', tracking,
+                      template_names)
 
 
 def owned_by(service, records):
@@ -68,7 +69,9 @@ def test_owner_badges_without_names_show_the_ids():
 def test_adding_records_only_hides_the_details(tracking):
     view = view_of(MAIL, [entry('example.com', 'A', '192.0.2.9')], {}, tracking)
 
+    # Without names (no template_names), the ids stand in for them
     assert view.templates == [{'providerId': PROVIDER, 'serviceId': 'mail', 'host': '',
+                               'providerName': PROVIDER, 'serviceName': 'mail',
                                'operation': 'added', 'applied': True}]
     assert [(r['type'], r['status']) for r in view.final_zone] == [
         ('A', 'unchanged'), ('MX', 'added')]
@@ -120,3 +123,38 @@ def test_reapplying_a_template_updates_it():
 
     assert [(t['serviceId'], t['operation']) for t in view.templates] == [('web', 'updated')]
     assert not view.show_details
+
+
+def test_templates_are_named_by_provider_and_service_names():
+    records = [entry('example.com', 'A', '192.0.2.9')]
+    ownership = owned_by('web', [('example.com.', 'A', '192.0.2.9')])
+    names = {(PROVIDER, 'web2'): {'providerName': 'Example', 'serviceName': 'New web'}}
+
+    view = view_of(dict(WEB, serviceId='web2'), records, ownership,
+                   template_names=lambda p, s: names.get((p, s)))
+
+    # A template that cannot be found (web) keeps its ids
+    assert [(t['providerName'], t['serviceName'], t['operation']) for t in view.templates] == [
+        ('Example', 'New web', 'added'), (PROVIDER, 'web', 'removed')]
+
+
+def test_zone_templates_lists_each_applied_template_once():
+    ownership = {
+        'r1': [{'preExisting': True},
+               {'id': 'a', 'providerId': PROVIDER, 'serviceId': 'mail'}],
+        'r2': [{'id': 'a', 'providerId': PROVIDER, 'serviceId': 'mail'},
+               {'id': 'b', 'providerId': PROVIDER, 'serviceId': 'web', 'host': 'www',
+                'groupId': 'g2'}],
+        'r3': [{'id': 'b', 'providerId': PROVIDER, 'serviceId': 'web', 'host': 'www',
+                'groupId': 'g1'}],
+        'r4': [{'preExisting': True}],
+    }
+    names = {(PROVIDER, 'mail'): {'providerName': 'Example', 'serviceName': 'Mail'}}
+
+    assert zone_templates(ownership, lambda p, s: names.get((p, s))) == [
+        {'providerId': PROVIDER, 'serviceId': 'mail', 'host': '', 'providerName': 'Example',
+         'serviceName': 'Mail', 'groups': [], 'records': 2},
+        {'providerId': PROVIDER, 'serviceId': 'web', 'host': 'www', 'providerName': PROVIDER,
+         'serviceName': 'web', 'groups': ['g1', 'g2'], 'records': 2},
+    ]
+    assert zone_templates({'r4': [{'preExisting': True}]}) == []

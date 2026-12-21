@@ -328,7 +328,7 @@ def _compute_apply(provider_id, service_id, domain_name, host, params):
         state['result'] = result
         state['view'] = apply_view(domain_name, records, ownership, apply_result_changes(result),
                                    provider_id, service_id, host, tracking,
-                                   _template_names(dc))
+                                   template_names(dc))
     except Exception as e:
         state['dc_error'] = f'[{type(e).__name__}] {e}'
     return state
@@ -371,17 +371,18 @@ def extract_domain_connect_params(params):
     return group_ids, query_string
 
 
-def _template_names(applied):
+def template_names(applied=None):
     """``(providerId, serviceId) -> {'providerName', 'serviceName'}`` from the
     templates in the template folder (None for a template that is not there),
-    and from ``applied``, the template being applied."""
+    and from ``applied``, the template being applied, if given."""
     names = {}
 
     def lookup(provider_id, service_id):
         key = (provider_id, service_id)
         if key not in names:
             names[key] = None
-            if key == (applied.data.get('providerId'), applied.data.get('serviceId')):
+            if applied is not None and \
+                    key == (applied.data.get('providerId'), applied.data.get('serviceId')):
                 data = applied.data
             else:
                 try:
