@@ -16,6 +16,7 @@ from ..models import (
 from .utils import (
     pretty_domain_name, to_idna
 )
+from .dc_ownership import record_id, build_dc_comment
 from domainconnectzone import InvalidData
 from domainconnectzone.txtutil import parse_txt_data
 import json
@@ -43,19 +44,24 @@ def _strip_dot(name):
     return name[:-1] if name.endswith('.') and name != '.' else name
 
 
-def transform_record_to_dc_format(domain, record):
+def transform_record_to_dc_format(domain, record, ownership=None):
     """Convert a RecordEntry to the zone-record model of domainconnectzone.v2.
 
     TXT data becomes the decoded text (character-strings joined, no quotes or
     escapes), domain names in data lose their trailing dot, and MX/SRV numbers
     become ints. SRV records get ``service`` with and ``protocol`` without the
-    leading underscore.
+    leading underscore. Each record gets the ``id`` of
+    :func:`dc_ownership.record_id`, and its ``_dc2`` from ``ownership``
+    (``{record id: _dc2}``) if it has an entry there.
     """
     ret = {
         "type": record.type,
         "name": convert_record_name_to_relative(domain, record.name),
         "ttl": int(record.ttl),
+        "id": record_id(record.name, record.type, record.data),
     }
+    if ownership and ret["id"] in ownership:
+        ret["_dc2"] = ownership[ret["id"]]
     if record.type == 'SRV':
         fields = record.data.split()
         srvhostregex = re.match(r'(_[^.]+)\.(_[^.]+)(?:\.(.+))?$', ret["name"]) \
@@ -89,12 +95,11 @@ def transform_record_to_dc_format(domain, record):
         ret["data"] = _strip_dot(record.data)
     else:
         ret["data"] = record.data
-    #TODO: convert comments to _dc2 ownership entries
     return ret
 
 
-def transform_records_to_dc_format(domain_name, records):
-    return [transform_record_to_dc_format(domain_name, x) for x in records]
+def transform_records_to_dc_format(domain_name, records, ownership=None):
+    return [transform_record_to_dc_format(domain_name, x, ownership) for x in records]
 
 
 def encode_txt_data(text):
@@ -197,22 +202,41 @@ def strip_query_param(query_string, name):
                     if p and p != name and not p.startswith(name + '='))
 
 
+def _submitted_record(domain_name, record):
+    """A record in the format of Record.apply, from a PowerDNS-format record."""
+    return {
+        "record_name": record["name"],
+        "record_type": record["type"],
+        "record_status": "Active",
+        "record_ttl": f'{record["ttl"]}',
+        "record_data": record["data"]
+    }
+
+
+def dc_comments_for_zone(domain_name, final_records):
+    """Return the Domain Connect comments of a zone, ``{(rrset name, type):
+    content or None}``, from the final records of an apply (zone-record
+    model, with ``_dc2``). Every rrset of the zone has an entry, None if none
+    of its records has ownership entries."""
+    record = Record()
+    ownership = {}
+    for dc_record in final_records:
+        pdns_record = transform_record_to_pdns_format(domain_name, dc_record)
+        rrset = record.build_rrsets(domain_name, [_submitted_record(domain_name, pdns_record)])[0]
+        key = (rrset['name'], rrset['type'])
+        rr_id = record_id(rrset['name'], rrset['type'], rrset['records'][0]['content'])
+        ownership.setdefault(key, {})[rr_id] = dc_record.get('_dc2')
+    return {key: build_dc_comment(records) for key, records in ownership.items()}
+
+
 def apply_dc_template_to_zone(domain_name, dc_output, provider_id,
-    service_id, host, username, domain_id):
+    service_id, host, username, domain_id, dc_comments=None):
     try:
         r = Record()
-        submitted_record = [
-            {
-                "record_name": x["name"],
-                "record_type": x["type"],
-                "record_status": "Active",
-                "record_ttl": f'{x["ttl"]}',
-                "record_data": x["data"]
-            } for x in dc_output[2]
-        ]
+        submitted_record = [_submitted_record(domain_name, x) for x in dc_output[2]]
         current_app.logger.debug(f'RRs to save: {submitted_record}')
 
-        result = r.apply(domain_name, submitted_record)
+        result = r.apply(domain_name, submitted_record, dc_comments=dc_comments)
         if result['status'] == 'ok':
             history = History(
                 msg=f'Apply Domain Connect template {provider_id}'

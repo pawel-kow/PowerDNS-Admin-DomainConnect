@@ -6,6 +6,7 @@ from powerdnsadmin.lib.dc_utils import (
     strip_query_param, transform_record_to_dc_format,
     transform_record_to_pdns_format,
 )
+from powerdnsadmin.lib.dc_ownership import record_id
 from powerdnsadmin.models import RecordEntry
 
 DOMAIN = 'example.com'
@@ -46,7 +47,17 @@ def entry(name, type_, data, ttl=3600):
       'data': 'https://example.net'}),
 ])
 def test_transform_record_to_dc_format(record, expected):
-    assert transform_record_to_dc_format(DOMAIN, record) == expected
+    result = transform_record_to_dc_format(DOMAIN, record)
+    assert result.pop('id') == record_id(record.name, record.type, record.data)
+    assert result == expected
+
+
+def test_transform_record_to_dc_format_adds_ownership():
+    record = entry('www.example.com', 'A', '192.0.2.1')
+    owner = [{'id': 'i1', 'providerId': 'p.example'}]
+    rr_id = record_id('www.example.com.', 'A', '192.0.2.1')
+    assert transform_record_to_dc_format(DOMAIN, record, {rr_id: owner})['_dc2'] == owner
+    assert '_dc2' not in transform_record_to_dc_format(DOMAIN, record, {'other': owner})
 
 
 def test_encode_txt_data_quotes_escapes_and_splits():

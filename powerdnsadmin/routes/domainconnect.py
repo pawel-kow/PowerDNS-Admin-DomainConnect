@@ -18,6 +18,7 @@ from ..lib.domainconnect_schema import (
     DomainConnectSettingsSchema,
 )
 from ..lib.dc_utils import *
+from ..lib.dc_ownership import zone_ownership
 
 from ..lib.errors import (
     StructuredException,
@@ -309,7 +310,9 @@ def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
     if not rrsets:
         abort(500)
     records = load_records(rrsets)
-    dc_records = transform_records_to_dc_format(domain_name, records)
+    track_templates = Setting().get('dc_track_templates')
+    dc_records = transform_records_to_dc_format(
+        domain_name, records, zone_ownership(rrsets) if track_templates else None)
     current_app.logger.debug(f'transformed RRs: {dc_records}')
 
     dc = load_dc_template(provider_id, service_id)
@@ -318,7 +321,8 @@ def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
     try:
         dc_apply_result = dc.apply_template(dc_records, domain_name, host, params,
                                             group_ids=group_ids,
-                                            query_string=query_string, multi_aware=True)
+                                            query_string=query_string,
+                                            multi_aware=track_templates)
         current_app.logger.debug(f'template apply result: {dc_apply_result}')
         dc_apply_result = apply_result_to_pdns_format(domain_name, dc_apply_result)
         current_app.logger.debug(f'template apply result after transform to pdns: {dc_apply_result}')
@@ -396,7 +400,9 @@ def dc_sync_ux_apply_do_finalize(provider_id, service_id, domain_name, host, par
     if not rrsets:
         abort(500)
     records = load_records(rrsets)
-    dc_records = transform_records_to_dc_format(domain_name, records)
+    track_templates = Setting().get('dc_track_templates')
+    dc_records = transform_records_to_dc_format(
+        domain_name, records, zone_ownership(rrsets) if track_templates else None)
     current_app.logger.debug(f'transformed RRs: {dc_records}')
 
     group_ids, query_string = extract_domain_connect_params(params)
@@ -407,12 +413,16 @@ def dc_sync_ux_apply_do_finalize(provider_id, service_id, domain_name, host, par
     try:
         dc_apply_result = dc.apply_template(dc_records, domain_name, host, params,
                                             group_ids=group_ids,
-                                            query_string=query_string, multi_aware=True)
+                                            query_string=query_string,
+                                            multi_aware=track_templates)
         current_app.logger.debug(f'template apply result: {dc_apply_result}')
+        dc_comments = dc_comments_for_zone(domain_name, dc_apply_result.final) \
+            if track_templates else None
         dc_apply_result = apply_result_to_pdns_format(domain_name, dc_apply_result)
         current_app.logger.debug(f'template apply result after transform to pdns: {dc_apply_result}')
         apply_dc_template_to_zone(domain_name, dc_apply_result, provider_id,
-                                  service_id, host, current_user.username, domain.id)
+                                  service_id, host, current_user.username, domain.id,
+                                  dc_comments=dc_comments)
         rrsets = Record().get_rrsets(domain.name)
         records = load_records(rrsets)
     except Exception as e:

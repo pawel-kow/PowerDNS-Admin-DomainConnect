@@ -76,6 +76,49 @@ def test_get_rrsets_discards_empty_records_and_aligns_sorted_comments(
     }
 
 
+def test_get_rrsets_sets_the_domain_connect_comment_aside(record_model):
+    record, _, _ = record_model
+    response = {'rrsets': [{
+        'name': 'www.example.org.', 'type': 'A', 'ttl': 300,
+        'records': [{'content': '192.0.2.1', 'disabled': False}],
+        'comments': [
+            {'content': '{"v":1}', 'account': 'domainconnect', 'modified_at': 1},
+            {'content': 'user', 'account': '', 'modified_at': 1},
+        ],
+    }]}
+
+    with patch('powerdnsadmin.models.record.utils.fetch_json',
+               return_value=response):
+        result = record.get_rrsets('example.org')
+
+    assert result[0]['comments'] == [
+        {'content': 'user', 'account': '', 'modified_at': 1}]
+    assert result[0]['_dc_comment'] == '{"v":1}'
+
+
+def test_apply_keeps_the_domain_connect_comment_of_replaced_rrsets(record_model):
+    from powerdnsadmin.lib.dc_ownership import build_dc_comment, record_id
+    record, _, _ = record_model
+    dc = build_dc_comment({record_id('www.example.org.', 'A', '192.0.2.1'): [{'id': 'x'}]})
+    current = [{
+        'name': 'www.example.org.', 'type': 'A', 'ttl': 300,
+        'records': [{'content': '192.0.2.1', 'disabled': False}],
+        'comments': [{'content': '', 'account': ''}],
+        '_dc_comment': dc,
+    }]
+    submitted = [submitted_record(ttl='600')]
+
+    with patch.object(record, 'get_rrsets', return_value=current), patch.object(
+            record, 'apply_rrsets', return_value={}) as apply_rrsets, patch.object(
+                record, 'auto_ptr'), patch.object(record, 'update_db_serial'):
+        result = record.apply('example.org', submitted)
+
+    assert result['status'] == 'ok'
+    sent = apply_rrsets.call_args.args[1]['rrsets']
+    assert sent[0]['ttl'] == 600
+    assert sent[0]['comments'] == [{'content': dc, 'account': 'domainconnect'}]
+
+
 def test_get_rrsets_returns_empty_list_when_powerdns_fails(record_model):
     record, _, _ = record_model
     with patch('powerdnsadmin.models.record.utils.fetch_json',
