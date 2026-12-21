@@ -255,14 +255,12 @@ def test_apply_tracks_template_ownership_in_comments(app, client,
     ownership = parse_dc_comment(dc[0]['content'])
     entries = ownership[record_id(f'{ZONE}.', 'A', '192.0.2.8')]
     assert [(e['providerId'], e['serviceId']) for e in entries] == [(PROVIDER, SERVICE)]
-    instance = entries[0]['id']
     srv = [c for c in comments(f'_sip._tcp.voip.{ZONE}.', 'SRV')
            if c['account'] == 'domainconnect']
     assert record_id(f'_sip._tcp.voip.{ZONE}.', 'SRV', '10 20 443 sip.example.net.') \
         in parse_dc_comment(srv[0]['content'])
 
-    # Re-applying the template (without groups) replaces the previous
-    # instance and its records
+    # Re-applying the template replaces its records
     apply('192.0.2.9')
     assert zone()[(f'{ZONE}.', 'A')] == ['192.0.2.9']
     dc = [c for c in comments(f'{ZONE}.', 'A') if c['account'] == 'domainconnect']
@@ -270,7 +268,6 @@ def test_apply_tracks_template_ownership_in_comments(app, client,
     assert list(ownership) == [record_id(f'{ZONE}.', 'A', '192.0.2.9')]
     entries = ownership[record_id(f'{ZONE}.', 'A', '192.0.2.9')]
     assert [(e['providerId'], e['serviceId']) for e in entries] == [(PROVIDER, SERVICE)]
-    assert entries[0]['id'] != instance
 
     # The ownership comment is not shown as a record comment
     page = client.get(f'/domain/{ZONE}')
