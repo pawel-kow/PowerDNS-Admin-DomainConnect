@@ -36,10 +36,22 @@ async function apply(page, provider, service, query, prefix, expectChanged) {
   const url = `${BASE}/dc/sync/v2/domainTemplates/providers/${provider}/services/${service}/apply?domain=${ZONE}${query}`;
   await page.goto(url);
   if (expectChanged) {
-    const changed = await page.locator('#dc_changed_records').innerText();
+    // textContent: the details may be collapsed
+    const changed = await page.locator('#dc_changed_records').textContent();
     if (!changed.includes(expectChanged)) throw new Error(`no changed record ${expectChanged}`);
   }
   await shot(page, `${prefix}-1-preview`);
+  // Everything expanded: record change details, current zone, zone after apply
+  for (const [toggle, target] of [['#dc_toggle_details', '#dc_record_details'],
+                                  ['#dc_toggle_current', '#dc_current_zone'],
+                                  ['#dc_toggle_final', '#dc_final_zone']]) {
+    if (!(await page.locator(target).evaluate(e => e.classList.contains('show')))) {
+      await page.click(toggle);
+      await page.locator(`${target}.show`).waitFor();
+    }
+  }
+  await page.waitForTimeout(500);
+  await shot(page, `${prefix}-1-preview-expanded`);
   const finalize = page.locator('a[href*="apply-finalize"]').first();
   await finalize.click();
   await page.waitForURL(/apply-finalize/);

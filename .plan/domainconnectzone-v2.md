@@ -17,10 +17,22 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   only `_csrf`, added by the finalize link, is removed (`strip_query_param`).
 - `mode` is the default `"sync"`; templates with `syncBlock: true` are refused.
 - A template that cannot be loaded gives 404.
-- The preview shows records to add, records to change (before / after, from
-  `ApplyResult.changed`), records to delete and the final zone. Changes reported by the
-  library are shown as they are; there is no own pairing logic. Changes of the ownership
-  metadata only are not shown.
+- What both apply screens show is built by `lib/dc_apply_view.apply_view`
+  (`DcApplyView`), the tables are macros in `templates/dc_apply_macros.html`. Same in both
+  tracking modes.
+- Consent screen (`dc_apply_step1.html`), top to bottom: template operations (templates
+  added / updated / removed; the applied one is always listed, as added without tracking),
+  record changes (summary line, then add / change (before / after, from
+  `ApplyResult.changed`) / delete tables in a collapsible block), buttons to show the
+  current zone and the zone after the apply (both hidden by default), Apply button.
+- The record change tables are collapsed when the apply only adds records, or, with
+  tracking, when every removed or changed record is owned by templates only (a
+  `preExisting` owner counts as not a template). One click shows them.
+- The zone after the apply marks records added / changed (before struck through) /
+  removed. The result screen (`dc_apply_step2.html`) shows the template operations, then
+  the same table. Both zone tables have an Owner column when any record has an owner.
+- Changes reported by the library are shown as they are; there is no own pairing logic.
+  Changes of the ownership metadata only are not shown.
 
 ### Record conversion (`lib/dc_utils.py`)
 - PowerDNS records to the v2 zone-record model and back: relative names, MX/SRV numbers
@@ -50,15 +62,19 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   (`_submitted_variables`).
 
 ## Tests
-- Unit: `test_dc_utils.py`, `test_dc_ownership.py`, `test_record.py`, `test_settings.py`.
+- Unit: `test_dc_utils.py`, `test_dc_apply_view.py`, `test_dc_ownership.py`, `test_record.py`, `test_settings.py`.
 - Integration (`test_domainconnect.py`): apply, tracking on and off, re-apply, changed
-  records in the preview, editor keeps values after an error. Every test sets
+  records in the preview, consent screen layout and identical zone table on both screens,
+  editor keeps values after an error. Every test sets
   `DC_TRACK_TEMPLATES` explicitly.
 - Browser: `docker/browser-test/dc-ux/run.sh` (see "Browser checks" in `Agents.MD`) takes
   screenshots of the free editor cycle and of two SPFM applies on a zone with an SPF and a
   non-SPF TXT record at `@`; the first apply replaces the zone's MX, shown as a change.
-- Last full run: unit + Domain Connect integration 339 passed; other integration + smoke
-  133 passed (before the editor / preview changes, which touch only Domain Connect code).
+  Each preview is taken collapsed and fully expanded (`-preview-expanded`). Not re-run
+  after the consent screen change: Docker stopped answering during the run.
+- Last full run: unit + Domain Connect integration 346 passed; other integration + smoke
+  133 passed (before the editor / preview / consent screen changes, which touch only
+  Domain Connect code).
 
 ## Open points
 - Replace the commit pin by a release tag once the library publishes one.
@@ -68,8 +84,9 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   - SPF change pairing: when an SPFM template adds another TXT record at the same name,
     the merged SPF record is reported as delete + create instead of a change (pairing rule
     3 sees two created TXT records). Seen in the first apply of the browser flow.
-- Preview: the current-zone table shows names in data with the trailing dot, the
-  add / change / delete / final tables without it (display only).
+- Consent screen: the current-zone table shows names in data with the trailing dot and
+  full owner names, the change and after-apply tables relative names without the trailing
+  dot (display only).
 - Tracking needs a PowerDNS backend that stores comments (gmysql, gpgsql, gsqlite3); with
   another backend the setting must be switched off. A comment holds at most 65535 bytes in
   gmysql.

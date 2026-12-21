@@ -314,11 +314,31 @@ def test_apply_preview_shows_changed_records(app, client, template_folder,
 
     body = client.get(f'{APPLY_URL}?domain={ZONE}&ip=192.0.2.8').get_data(as_text=True)
     assert 'Domain Connect error' not in body
-    changed = body.split('Records to change', 1)[1].split('Records to delete', 1)[0]
+    changed = body.split('id="dc_changed_records"', 1)[1].split('Records to delete', 1)[0]
     assert '<del class="text-danger">20 mx.old.example</del>' in changed
     assert '<ins class="text-success">10 mail.example.net</ins>' in changed
-    deleted = body.split('Records to delete', 1)[1].split('Final zone', 1)[0]
+    deleted = body.split('Records to delete', 1)[1].split('id="dc_current_zone"', 1)[0]
     assert 'mx.old.example' not in deleted
+
+    # A record not owned by a template changes: the details are shown, the
+    # zones are hidden, the template operations come first, Apply comes last
+    assert 'class="collapse show" id="dc_record_details"' in body
+    assert 'class="collapse" id="dc_current_zone"' in body
+    assert 'class="collapse" id="dc_final_zone"' in body
+    assert body.index('id="dc_templates"') < body.index('id="dc_record_changes"') \
+        < body.index('id="dc_current_zone"') < body.index('id="dc_apply"')
+    templates = body.split('id="dc_templates"', 1)[1].split('id="dc_record_changes"', 1)[0]
+    assert 'Added' in templates and SERVICE in templates
+
+    # The result page shows the same zone table as the preview
+    def final_zone(page):
+        return re.search(r'<table[^>]*id="tbl_dc_final_zone".*?</table>', page, re.S)[0]
+    finalize = unescape(re.search(r'href="([^"]+apply-finalize[^"]+)"', body)[1])
+    result = client.get(finalize).get_data(as_text=True)
+    assert 'Domain Connect error' not in result
+    assert final_zone(result) == final_zone(body)
+    assert '<th>Owner</th>' in final_zone(result)
+    assert f'{PROVIDER}/{SERVICE}' in final_zone(result)
 
 
 def test_free_editor_keeps_entered_values_after_a_template_error(client,

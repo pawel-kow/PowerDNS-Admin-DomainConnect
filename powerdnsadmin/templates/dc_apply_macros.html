@@ -1,0 +1,147 @@
+{# Shared parts of the Domain Connect apply screens (dc_apply_step1/2.html). #}
+
+{% macro owners_cell(owners) -%}
+    <td class="dc-owners">{% for owner in owners %}<span class="badge text-bg-secondary me-1">{{ owner }}</span>{% endfor %}</td>
+{%- endmacro %}
+
+{% macro templates_section(templates) %}
+    <div class="card card-outline card-primary shadow mb-3" id="dc_templates">
+        <div class="card-header"><h3 class="card-title">Templates</h3></div>
+        <div class="card-body table-responsive">
+            <table class="table table-bordered table-sm mb-0">
+                <thead>
+                <tr>
+                    <th>Operation</th>
+                    <th>Provider</th>
+                    <th>Service</th>
+                    <th>Host</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for t in templates %}
+                    {% set css = {'added': 'success', 'updated': 'warning', 'removed': 'danger'}[t.operation] %}
+                    <tr class="dc-template-{{ t.operation }}">
+                        <td><span class="badge text-bg-{{ css }}">{{ t.operation | capitalize }}</span>
+                            {% if t.applied %}<span class="text-body-secondary small">(this template)</span>{% endif %}</td>
+                        <td>{{ t.providerId }}</td>
+                        <td>{{ t.serviceId }}</td>
+                        <td>{{ t.host or '@' }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+{% endmacro %}
+
+{% macro status_badge(status) -%}
+    {% set css = {'added': 'success', 'changed': 'warning', 'removed': 'danger'} %}
+    {% if status in css %}<span class="badge text-bg-{{ css[status] }}">{{ status | capitalize }}</span>{% endif %}
+{%- endmacro %}
+
+{# The zone after the apply, with added / changed / removed records marked.
+   Identical on the consent screen and on the result screen. #}
+{% macro final_zone_table(view) %}
+    <table class="table table-bordered table-hover table-sm mb-0" id="tbl_dc_final_zone">
+        <thead>
+        <tr>
+            <th>Change</th>
+            <th>Name</th>
+            <th>Type</th>
+            <th>TTL</th>
+            <th>Data</th>
+            {% if view.show_owner %}<th>Owner</th>{% endif %}
+        </tr>
+        </thead>
+        <tbody>
+        {% for row in view.final_zone %}
+            {% set css = {'added': 'table-success', 'changed': 'table-warning', 'removed': 'table-danger'}.get(row.status, '') %}
+            <tr class="row_record dc-{{ row.status }} {{ css }}">
+                <td>{{ status_badge(row.status) }}</td>
+                <td>{% if row.status == 'removed' %}<del>{{ row.name }}</del>{% else %}{{ row.name }}{% endif %}</td>
+                <td>{{ row.type }}</td>
+                <td>
+                    {% if row.status == 'changed' and row.before_ttl != row.ttl %}
+                        <del>{{ row.before_ttl }}</del><br>{{ row.ttl }}
+                    {% elif row.status == 'removed' %}<del>{{ row.ttl }}</del>
+                    {% else %}{{ row.ttl }}{% endif %}
+                </td>
+                <td>
+                    {% if row.status == 'changed' and row.before_data != row.data %}
+                        <del>{{ row.before_data }}</del><br>{{ row.data }}
+                    {% elif row.status == 'removed' %}<del>{{ row.data }}</del>
+                    {% else %}{{ row.data }}{% endif %}
+                </td>
+                {% if view.show_owner %}{{ owners_cell(row.owners) }}{% endif %}
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+{% endmacro %}
+
+{% macro current_zone_table(view, domain) %}
+    <table id="tbl_records" class="table table-bordered table-striped table-hover table-sm mb-0">
+        <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Status</th>
+            <th>TTL</th>
+            <th>Data</th>
+            <th>Comment</th>
+            {% if view.show_owner %}<th>Owner</th>{% endif %}
+        </tr>
+        </thead>
+        <tbody>
+        {% for record in view.current_zone %}
+            <tr class="row_record">
+                <td>{{ (record.name, domain.name) | display_record_name | pretty_domain_name }}</td>
+                <td>{{ record.type }}</td>
+                <td>{{ record.status }}</td>
+                <td>{{ record.ttl }}</td>
+                <td>{{ record.data | pretty_domain_name }}</td>
+                <td>{{ record.comment }}</td>
+                {% if view.show_owner %}{{ owners_cell(record.owners) }}{% endif %}
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+{% endmacro %}
+
+{% macro change_table(rows, title, table_id) %}
+    <h5 class="mt-2">{{ title }}</h5>
+    {% if rows %}
+        <table class="table table-bordered table-striped table-sm" id="{{ table_id }}">
+            <thead>
+            <tr>
+                <th>Name</th>
+                <th>Type</th>
+                <th>TTL</th>
+                <th>Data</th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for row in rows %}
+                <tr class="row_record">
+                    <td>{{ row.name }}</td>
+                    <td>{{ row.type }}</td>
+                    <td>
+                        {% if row.status == 'changed' and row.before_ttl != row.ttl %}
+                            <del class="text-danger">{{ row.before_ttl }}</del><br>
+                            <ins class="text-success">{{ row.ttl }}</ins>
+                        {% else %}{{ row.ttl }}{% endif %}
+                    </td>
+                    <td>
+                        {% if row.status == 'changed' and row.before_data != row.data %}
+                            <del class="text-danger">{{ row.before_data }}</del><br>
+                            <ins class="text-success">{{ row.data }}</ins>
+                        {% else %}{{ row.data }}{% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p class="text-body-secondary">None</p>
+    {% endif %}
+{% endmacro %}

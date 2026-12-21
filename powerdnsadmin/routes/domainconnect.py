@@ -19,6 +19,7 @@ from ..lib.domainconnect_schema import (
 )
 from ..lib.dc_utils import *
 from ..lib.dc_ownership import zone_ownership
+from ..lib.dc_apply_view import apply_view
 
 from ..lib.errors import (
     StructuredException,
@@ -294,10 +295,10 @@ def dc_can_access_domain(domain_name):
     return True
 
 
-@can_access_domain
-def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
-    current_app.logger.debug(f'dc_sync_ux_apply_do {provider_id} {service_id} {domain_name} {params}')
-
+def _compute_apply(provider_id, service_id, domain_name, host, params):
+    """Load the zone and the template and compute the apply. Returns a dict
+    with domain, records, dc (template), tracking, result (ApplyResult or
+    None), view (DcApplyView or None) and dc_error."""
     domain = Domain.query.filter(Domain.name == domain_name).first()
     if not domain:
         abort(404)
@@ -310,38 +311,47 @@ def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
     if not rrsets:
         abort(500)
     records = load_records(rrsets)
-    track_templates = Setting().get('dc_track_templates')
-    dc_records = transform_records_to_dc_format(
-        domain_name, records, zone_ownership(rrsets) if track_templates else None)
+    tracking = Setting().get('dc_track_templates')
+    ownership = zone_ownership(rrsets) if tracking else {}
+    dc_records = transform_records_to_dc_format(domain_name, records, ownership)
     current_app.logger.debug(f'transformed RRs: {dc_records}')
 
     dc = load_dc_template(provider_id, service_id)
-    dc_error = None
-    dc_apply_result = None
+    state = {'domain': domain, 'records': records, 'dc': dc, 'tracking': tracking,
+             'result': None, 'view': None, 'dc_error': None}
     try:
-        dc_apply_result = dc.apply_template(dc_records, domain_name, host, params,
-                                            group_ids=group_ids,
-                                            query_string=query_string,
-                                            multi_aware=track_templates)
-        current_app.logger.debug(f'template apply result: {dc_apply_result}')
-        dc_apply_result = apply_result_to_pdns_format(domain_name, dc_apply_result)
-        current_app.logger.debug(f'template apply result after transform to pdns: {dc_apply_result}')
+        result = dc.apply_template(dc_records, domain_name, host, params,
+                                   group_ids=group_ids,
+                                   query_string=query_string,
+                                   multi_aware=tracking)
+        current_app.logger.debug(f'template apply result: {result}')
+        state['result'] = result
+        state['view'] = apply_view(domain_name, records, ownership, apply_result_changes(result),
+                                   provider_id, service_id, host, tracking)
     except Exception as e:
-        dc_error = f'[{type(e).__name__}] {e}'
+        state['dc_error'] = f'[{type(e).__name__}] {e}'
+    return state
 
+
+def _apply_page_context(provider_id, service_id, state):
+    return {
+        'domain': state['domain'],
+        'current_user': current_user,
+        'providerId': provider_id,
+        'providerName': state['dc'].data.get("providerName"),
+        'serviceId': service_id,
+        'serviceName': state['dc'].data.get("serviceName"),
+        'dc_error': state['dc_error'],
+        'view': state['view'],
+    }
+
+
+@can_access_domain
+def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
+    current_app.logger.debug(f'dc_sync_ux_apply_do {provider_id} {service_id} {domain_name} {params}')
+    state = _compute_apply(provider_id, service_id, domain_name, host, params)
     return render_template('dc_apply_step1.html',
-                           domain=domain,
-                           records=records,
-                           current_user=current_user,
-                           providerId=provider_id,
-                           providerName=dc.data["providerName"],
-                           serviceId=service_id,
-                           serviceName=dc.data["serviceName"],
-                           dc_error=dc_error,
-                           dc_add_records=dc_apply_result.created if dc_apply_result is not None else None,
-                           dc_change_records=dc_apply_result.changed if dc_apply_result is not None else None,
-                           dc_delete_records=dc_apply_result.deleted if dc_apply_result is not None else None,
-                           dc_final_zone=dc_apply_result.final if dc_apply_result is not None else None,
+                           **_apply_page_context(provider_id, service_id, state),
                            dc_finalize_link=f'{url_for("domainconnect.dc_sync_ux_apply_finalize", provider_id=provider_id, service_id=service_id)}'
                                             f'?{request.query_string.decode("ascii")}'
                                             f'&_csrf={generate_csrf()}'
@@ -390,54 +400,20 @@ def dc_sync_ux_apply_finalize(provider_id, service_id):
 @can_access_domain
 def dc_sync_ux_apply_do_finalize(provider_id, service_id, domain_name, host, params):
     current_app.logger.debug(f'dc_sync_ux_apply_do_finalize {provider_id} {service_id} {domain_name} {params}')
-
-    domain = Domain.query.filter(Domain.name == domain_name).first()
-    if not domain:
-        abort(404)
-
-    # Query domain's rrsets from PowerDNS API
-    rrsets = Record().get_rrsets(domain.name)
-    # API server might be down, misconfigured
-    if not rrsets:
-        abort(500)
-    records = load_records(rrsets)
-    track_templates = Setting().get('dc_track_templates')
-    dc_records = transform_records_to_dc_format(
-        domain_name, records, zone_ownership(rrsets) if track_templates else None)
-    current_app.logger.debug(f'transformed RRs: {dc_records}')
-
-    group_ids, query_string = extract_domain_connect_params(params)
-
-    dc = load_dc_template(provider_id, service_id)
-    dc_error = None
-    dc_apply_result = None
-    try:
-        dc_apply_result = dc.apply_template(dc_records, domain_name, host, params,
-                                            group_ids=group_ids,
-                                            query_string=query_string,
-                                            multi_aware=track_templates)
-        current_app.logger.debug(f'template apply result: {dc_apply_result}')
-        dc_comments = dc_comments_for_zone(domain_name, dc_apply_result.final) \
-            if track_templates else None
-        dc_apply_result = apply_result_to_pdns_format(domain_name, dc_apply_result)
-        current_app.logger.debug(f'template apply result after transform to pdns: {dc_apply_result}')
-        apply_dc_template_to_zone(domain_name, dc_apply_result, provider_id,
-                                  service_id, host, current_user.username, domain.id,
-                                  dc_comments=dc_comments)
-        rrsets = Record().get_rrsets(domain.name)
-        records = load_records(rrsets)
-    except Exception as e:
-        dc_error = f'[{type(e).__name__}] {e}'
+    state = _compute_apply(provider_id, service_id, domain_name, host, params)
+    if state['result'] is not None:
+        try:
+            result = state['result']
+            dc_comments = dc_comments_for_zone(domain_name, result.final) \
+                if state['tracking'] else None
+            apply_dc_template_to_zone(domain_name, apply_result_to_pdns_format(domain_name, result),
+                                      provider_id, service_id, host, current_user.username,
+                                      state['domain'].id, dc_comments=dc_comments)
+        except Exception as e:
+            state['dc_error'] = f'[{type(e).__name__}] {e}'
 
     return render_template('dc_apply_step2.html',
-                           domain=domain,
-                           records=records,
-                           current_user=current_user,
-                           providerId=provider_id,
-                           providerName=dc.data["providerName"],
-                           serviceId=service_id,
-                           serviceName=dc.data["serviceName"],
-                           dc_error=dc_error,
+                           **_apply_page_context(provider_id, service_id, state),
                            dc_redirect_link=add_query_params(
                                params["redirect_uri"],
                                dict(filter(lambda val: val[0] == "state", params.items()))

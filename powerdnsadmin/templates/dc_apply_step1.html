@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import 'dc_apply_macros.html' as dc %}
 {% set page_title = 'Domain Connect apply: ' ~ (domain.name | pretty_domain_name) %}
 {% set page_subtitle = 'Provider: ' ~ providerName ~ ' (' ~ providerId ~ '), Service: ' ~ serviceName ~ ' (' ~ serviceId ~ ')' %}
 {% set breadcrumb_items = [{'label': 'Zone'}, {'label': domain.name | pretty_domain_name, 'url': url_for('domain.domain', domain_name=domain.name)}] %}
@@ -7,106 +8,61 @@
 {% block content %}
     <section class="content">
         <div class="container-fluid">
-            <div class="card card-outline card-primary shadow mb-3">
-                <div class="card-header"><h3 class="card-title">Current zone</h3></div>
-                <div class="card-body table-responsive">
-                    <table id="tbl_records" class="table table-bordered table-striped table-hover table-sm">
-                        <thead>
-                        <tr>
-                            <th>Name</th>
-                            <th>Type</th>
-                            <th>Status</th>
-                            <th>TTL</th>
-                            <th>Data</th>
-                            <th>Comment</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        {% for record in records %}
-                            <tr class="row_record">
-                                <td>{{ (record.name,domain.name) | display_record_name | pretty_domain_name }}</td>
-                                <td>{{ record.type }}</td>
-                                <td>{{ record.status }}</td>
-                                <td>{{ record.ttl }}</td>
-                                <td>{{ record.data | pretty_domain_name }}</td>
-                                <td>{{ record.comment }}</td>
-                            </tr>
-                        {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
             {% if not dc_error %}
+                {% set added = view.final_zone | selectattr('status', 'equalto', 'added') | list %}
+                {% set changed = view.final_zone | selectattr('status', 'equalto', 'changed') | list %}
+                {% set removed = view.final_zone | selectattr('status', 'equalto', 'removed') | list %}
+
+                {{ dc.templates_section(view.templates) }}
+
+                <div class="card card-outline card-primary shadow mb-3" id="dc_record_changes">
+                    <div class="card-header d-flex align-items-center">
+                        <h3 class="card-title mb-0">Record changes</h3>
+                        <span class="ms-3 text-body-secondary" id="dc_change_summary">
+                            {{ added | length }} to add, {{ changed | length }} to change,
+                            {{ removed | length }} to delete
+                        </span>
+                        <button type="button" class="btn btn-sm btn-outline-secondary ms-auto"
+                                id="dc_toggle_details" data-bs-toggle="collapse"
+                                data-bs-target="#dc_record_details"
+                                aria-expanded="{{ 'true' if view.show_details else 'false' }}"
+                                aria-controls="dc_record_details">Show / hide details</button>
+                    </div>
+                    <div class="collapse{{ ' show' if view.show_details }}" id="dc_record_details">
+                        <div class="card-body table-responsive">
+                            {{ dc.change_table(added, 'Records to add', 'dc_added_records') }}
+                            {{ dc.change_table(changed, 'Records to change', 'dc_changed_records') }}
+                            {{ dc.change_table(removed, 'Records to delete', 'dc_removed_records') }}
+                        </div>
+                    </div>
+                </div>
+
                 <p>
-                    <a href="{{ dc_finalize_link }}" class="btn btn-warning">
+                    <button type="button" class="btn btn-outline-secondary" id="dc_toggle_current"
+                            data-bs-toggle="collapse" data-bs-target="#dc_current_zone"
+                            aria-expanded="false" aria-controls="dc_current_zone">Show / hide current zone</button>
+                    <button type="button" class="btn btn-outline-secondary" id="dc_toggle_final"
+                            data-bs-toggle="collapse" data-bs-target="#dc_final_zone"
+                            aria-expanded="false" aria-controls="dc_final_zone">Show / hide zone after apply</button>
+                </p>
+                <div class="collapse" id="dc_current_zone">
+                    <div class="card card-outline card-secondary shadow mb-3">
+                        <div class="card-header"><h3 class="card-title">Current zone</h3></div>
+                        <div class="card-body table-responsive">{{ dc.current_zone_table(view, domain) }}</div>
+                    </div>
+                </div>
+                <div class="collapse" id="dc_final_zone">
+                    <div class="card card-outline card-secondary shadow mb-3">
+                        <div class="card-header"><h3 class="card-title">Zone after apply</h3></div>
+                        <div class="card-body table-responsive">{{ dc.final_zone_table(view) }}</div>
+                    </div>
+                </div>
+
+                <p>
+                    <a href="{{ dc_finalize_link }}" class="btn btn-warning" id="dc_apply">
                         <i class="fa-solid fa-save"></i>&nbsp;Apply template
                     </a>
                 </p>
-                {% macro dc_records_table(records, title) %}
-                    <div class="card card-outline card-primary shadow mb-3">
-                        <div class="card-header"><h3 class="card-title">{{ title }}</h3></div>
-                        <div class="card-body table-responsive">
-                            <table class="table table-bordered table-striped table-hover table-sm">
-                                <thead>
-                                <tr>
-                                    <th>Name</th>
-                                    <th>Type</th>
-                                    <th>TTL</th>
-                                    <th>Data</th>
-                                </tr>
-                                </thead>
-                                <tbody>
-                                {% for record in records %}
-                                    <tr class="row_record">
-                                        <td>{{ record.name }}</td>
-                                        <td>{{ record.type }}</td>
-                                        <td>{{ record.ttl }}</td>
-                                        <td>{{ record.data }}</td>
-                                    </tr>
-                                {% endfor %}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                {% endmacro %}
-                {{ dc_records_table(dc_add_records, "Records to add") }}
-                <div class="card card-outline card-primary shadow mb-3" id="dc_changed_records">
-                    <div class="card-header"><h3 class="card-title">Records to change</h3></div>
-                    <div class="card-body table-responsive">
-                        <table class="table table-bordered table-striped table-hover table-sm">
-                            <thead>
-                            <tr>
-                                <th>Name</th>
-                                <th>Type</th>
-                                <th>TTL</th>
-                                <th>Data</th>
-                            </tr>
-                            </thead>
-                            <tbody>
-                            {% for before, after in dc_change_records %}
-                                <tr class="row_record">
-                                    <td>{{ after.name }}</td>
-                                    <td>{{ after.type }}</td>
-                                    <td>
-                                        {% if before.ttl != after.ttl %}
-                                            <del class="text-danger">{{ before.ttl }}</del><br>
-                                            <ins class="text-success">{{ after.ttl }}</ins>
-                                        {% else %}{{ after.ttl }}{% endif %}
-                                    </td>
-                                    <td>
-                                        {% if before.data != after.data %}
-                                            <del class="text-danger">{{ before.data }}</del><br>
-                                            <ins class="text-success">{{ after.data }}</ins>
-                                        {% else %}{{ after.data }}{% endif %}
-                                    </td>
-                                </tr>
-                            {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-                {{ dc_records_table(dc_delete_records, "Records to delete") }}
-                {{ dc_records_table(dc_final_zone, "Final zone") }}
             {% else %}
                 <div class="alert alert-danger" role="alert">Domain Connect error: {{ dc_error }}</div>
             {% endif %}
