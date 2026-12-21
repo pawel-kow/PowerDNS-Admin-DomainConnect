@@ -628,8 +628,7 @@ function editRow(oTable, nRow) {
     jqTds[3].innerHTML = '<select class="form-select" id="record_ttl" name="record_ttl" value="' + aData[3]  + '">' + ttl_opts + '</select>';
     jqTds[4].innerHTML = '<input type="text" style="display:table-cell; width:100% !important" id="current_edit_record_data" name="current_edit_record_data" class="form-control input-small advance-data" value="' + aData[4].replace(/\"/g,"&quot;") + '">';
     jqTds[5].innerHTML = '<input type="text" style="display:table-cell; width:100% !important" id="record_comment" name="record_comment" class="form-control input-small advance-data" value="' + aData[5].replace(/\"/g, "&quot;") + '">';
-    jqTds[6].innerHTML = '<button type="button" class="btn btn-primary button_save">Save</button>';
-    jqTds[7].innerHTML = '<button type="button" class="btn btn-primary button_cancel">Cancel</button>';
+    jqTds[6].innerHTML = '<button type="button" class="btn btn-primary button_save">Save</button> <button type="button" class="btn btn-secondary button_cancel">Cancel</button>';
 
     // set current value of dropdown column
     if (aData[2] == 'Active'){

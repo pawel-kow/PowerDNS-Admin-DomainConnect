@@ -1386,6 +1386,7 @@ def setting_basic():
         'dc_provider_display_name',
         'dc_template_folder',
         'allow_user_manage_dc_templates',
+        'dc_track_templates',
     ]
 
     return render_template('admin/setting/basic.html', settings=settings)

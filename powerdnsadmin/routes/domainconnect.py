@@ -1,3 +1,4 @@
+import copy
 import json
 from functools import wraps
 from json import JSONDecodeError
@@ -18,6 +19,8 @@ from ..lib.domainconnect_schema import (
     DomainConnectSettingsSchema,
 )
 from ..lib.dc_utils import *
+from ..lib.dc_ownership import record_id, zone_ownership
+from ..lib.dc_apply_view import apply_view, owner_badges, zone_templates
 
 from ..lib.errors import (
     StructuredException,
@@ -32,12 +35,13 @@ from ..decorators import (
     is_json, can_access_domain
 )
 from flask_login import login_required
-from domainconnectzone import (
-    DomainConnect, InvalidTemplate, DomainConnectTemplates
-)
+from domainconnectzone import InvalidTemplate
+from domainconnectzone.v2 import (
+    DomainConnect, DomainConnectTemplates, edit_records, remove_template)
 
 from flask_wtf.csrf import generate_csrf, validate_csrf
 import secrets
+import uuid
 import string
 
 DEFAULT_TEMPLATE = {
@@ -99,7 +103,7 @@ DEFAULT_TEMPLATE = {
         {
             "type": "MX",
             "host": "@",
-            "pointsTo": "1.1.1.2",
+            "pointsTo": "mail.mydomain.com",
             "priority": 0,
             "ttl": 3600
         },
@@ -113,7 +117,7 @@ DEFAULT_TEMPLATE = {
         {
             "type": "SRV",
             "service": "_sip",
-            "protocol": "_tls",
+            "protocol": "_tcp",
             "port": 443,
             "weight": 20,
             "priority": 10,
@@ -294,15 +298,34 @@ def dc_can_access_domain(domain_name):
     return True
 
 
-@can_access_domain
-def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
-    current_app.logger.debug(f'dc_sync_ux_apply_do {provider_id} {service_id} {domain_name} {params}')
+# Query parameter of the finalize link that carries the template instance id
+# chosen for the consent screen, so that finalize applies exactly what was shown
+DC_INSTANCE_PARAM = '_dc_instance'
 
+
+def _instance_id(requested, ownership):
+    """The template instance id for an apply: ``requested`` (from the finalize
+    link) if it is a uuid not used yet in the zone, else a new uuid."""
+    try:
+        requested = str(uuid.UUID(requested)) if requested else None
+    except ValueError:
+        requested = None
+    used = {e.get('id') for entries in ownership.values() for e in entries or []}
+    return requested if requested and requested not in used else str(uuid.uuid4())
+
+
+def _compute_apply(provider_id, service_id, domain_name, host, params, instance_id=None):
+    """Load the zone and the template and compute the apply. Returns a dict
+    with domain, records, dc (template), tracking, instance_id, result
+    (ApplyResult or None), view (DcApplyView or None) and dc_error.
+
+    ``instance_id`` is the template instance id to use (see _instance_id); the
+    library keeps the previous one on a group re-apply."""
     domain = Domain.query.filter(Domain.name == domain_name).first()
     if not domain:
         abort(404)
 
-    group_ids, key, qs, sig = extract_domain_connect_params(params)
+    group_ids, query_string = extract_domain_connect_params(params)
 
     # Query domain's rrsets from PowerDNS API
     rrsets = Record().get_rrsets(domain.name)
@@ -310,67 +333,127 @@ def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
     if not rrsets:
         abort(500)
     records = load_records(rrsets)
-    dc_records = transform_records_to_dc_format(domain_name, records)
+    tracking = Setting().get('dc_track_templates')
+    ownership = zone_ownership(rrsets) if tracking else {}
+    dc_records = transform_records_to_dc_format(domain_name, records, ownership)
     current_app.logger.debug(f'transformed RRs: {dc_records}')
 
-    dc = DomainConnect(provider_id, service_id, Setting().get('dc_template_folder'),
-                       redir_template_records=redir_template_records)
-    dc_error = None
-    dc_apply_result = None
+    dc = load_dc_template(provider_id, service_id)
+    instance_id = _instance_id(instance_id, ownership)
+    state = {'domain': domain, 'records': records, 'dc': dc, 'tracking': tracking,
+             'instance_id': instance_id, 'result': None, 'view': None, 'dc_error': None,
+             'names': {'providerName': dc.data.get('providerName'),
+                       'serviceName': dc.data.get('serviceName')}}
     try:
-        dc_apply_result = dc.apply_template(dc_records, domain_name, host, params,
-                                            group_ids=group_ids,
-                                            qs=qs, sig=sig, key=key, multi_aware=True)
-        current_app.logger.debug(f'template apply result: {dc_apply_result}')
-        dc_apply_result = (
-            transform_records_to_pdns_format(domain_name, dc_apply_result[0]),
-            transform_records_to_pdns_format(domain_name, dc_apply_result[1]),
-            transform_records_to_pdns_format(domain_name, dc_apply_result[2]),
-        )
-        current_app.logger.debug(f'template apply result after transform to pdns: {dc_apply_result}')
+        result = dc.apply_template(dc_records, domain_name, host, params,
+                                   group_ids=group_ids,
+                                   query_string=query_string,
+                                   multi_aware=tracking,
+                                   unique_id=instance_id)
+        current_app.logger.debug(f'template apply result: {result}')
+        state['result'] = result
+        state['view'] = apply_view(domain_name, records, ownership, apply_result_changes(result),
+                                   provider_id, service_id, host, tracking,
+                                   template_names(dc))
     except Exception as e:
-        dc_error = f'[{type(e).__name__}] {e}'
+        state['dc_error'] = f'[{type(e).__name__}] {e}'
+    return state
 
+
+def _apply_page_context(provider_id, service_id, state):
+    return {
+        'domain': state['domain'],
+        'current_user': current_user,
+        'providerId': provider_id,
+        'providerName': state['names'].get('providerName') or provider_id,
+        'serviceId': service_id,
+        'serviceName': state['names'].get('serviceName') or service_id,
+        'dc_error': state['dc_error'],
+        'view': state['view'],
+        'dc_remove': state.get('remove', False),
+    }
+
+
+@can_access_domain
+def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
+    current_app.logger.debug(f'dc_sync_ux_apply_do {provider_id} {service_id} {domain_name} {params}')
+    params.pop(DC_INSTANCE_PARAM, None)
+    state = _compute_apply(provider_id, service_id, domain_name, host, params)
+    query_string = strip_query_param(request.query_string.decode('ascii'), DC_INSTANCE_PARAM)
     return render_template('dc_apply_step1.html',
-                           domain=domain,
-                           records=records,
-                           current_user=current_user,
-                           providerId=provider_id,
-                           providerName=dc.data["providerName"],
-                           serviceId=service_id,
-                           serviceName=dc.data["serviceName"],
-                           dc_error=dc_error,
-                           dc_add_records=dc_apply_result[0] if dc_apply_result is not None else None,
-                           dc_delete_records=dc_apply_result[1] if dc_apply_result is not None else None,
-                           dc_final_zone=dc_apply_result[2] if dc_apply_result is not None else None,
+                           **_apply_page_context(provider_id, service_id, state),
                            dc_finalize_link=f'{url_for("domainconnect.dc_sync_ux_apply_finalize", provider_id=provider_id, service_id=service_id)}'
-                                            f'?{request.query_string.decode("ascii")}'
+                                            f'?{query_string}'
+                                            f'&{DC_INSTANCE_PARAM}={state["instance_id"]}'
                                             f'&_csrf={generate_csrf()}'
                            )
 
 
 def extract_domain_connect_params(params):
-    sig = None
-    key = None
-    group_ids = None
+    """Return the group ids and the query string of the apply request.
 
-    # extract DC params
-    if 'sig' in params:
-        sig = params['sig']
-    if 'key' in params:
-        key = params['key']
-    if 'groupId' in params:
-        group_ids = params['groupId'].split(',')
+    The query string is passed on as received, with ``sig`` and ``key``, so
+    that the library can verify the signature over it. Only ``_csrf`` and
+    ``_dc_instance``, which the finalize link adds, are removed.
+    """
+    group_ids = params['groupId'].split(',') if params.get('groupId') else None
+    query_string = strip_query_param(
+        strip_query_param(request.query_string.decode('utf-8'), '_csrf'), DC_INSTANCE_PARAM)
+    return group_ids, query_string
 
-    qs = None
-    split = request.query_string.decode('ascii').split('&')
-    for param in split:
-        if not param.startswith('sig=') and not param.startswith('key=') and not param.startswith('_csrf='):
-            if not qs:
-                qs = param
+
+def template_names(applied=None):
+    """``(providerId, serviceId) -> {'providerName', 'serviceName'}`` from the
+    templates in the template folder (None for a template that is not there),
+    and from ``applied``, the template being applied, if given."""
+    names = {}
+
+    def lookup(provider_id, service_id):
+        key = (provider_id, service_id)
+        if key not in names:
+            names[key] = None
+            if applied is not None and \
+                    key == (applied.data.get('providerId'), applied.data.get('serviceId')):
+                data = applied.data
             else:
-                qs = qs + '&' + param
-    return group_ids, key, qs, sig
+                try:
+                    data = DomainConnect(provider_id, service_id,
+                                         Setting().get('dc_template_folder'),
+                                         redir_template_records=redir_template_records).data
+                except Exception:
+                    data = None
+            if data:
+                names[key] = {'providerName': data.get('providerName'),
+                              'serviceName': data.get('serviceName')}
+        return names[key]
+    return lookup
+
+
+def dc_zone_page_context(domain, rrsets, records):
+    """Template variables of the Domain Connect parts of the zone page
+    (``templates/dc_zone_macros.html``): with template tracking on,
+    ``dc_templates`` (the templates applied to the zone) and ``dc_owners``
+    (the owner badges of each entry of ``records``, in order)."""
+    if not Setting().get('dc_track_templates'):
+        return {'dc_templates': [], 'dc_owners': []}
+    ownership = zone_ownership(rrsets)
+    names = template_names()
+    return {
+        'dc_templates': zone_templates(ownership, names),
+        # by the record as shown; an IPv6 PTR name shown as an address
+        # (pretty_ipv6_ptr) gets no badge
+        'dc_owners': [owner_badges(ownership.get(record_id(r.name, r.type, r.data)), names)
+                      for r in records],
+    }
+
+
+def load_dc_template(provider_id, service_id):
+    try:
+        return DomainConnect(provider_id, service_id, Setting().get('dc_template_folder'),
+                             redir_template_records=redir_template_records)
+    except InvalidTemplate as e:
+        current_app.logger.warning(f'Cannot load template {provider_id}/{service_id}: {e}')
+        abort(404)
 
 
 @dc_api_bp.route('/sync/v2/domainTemplates/providers/<string:provider_id>/services/<string:service_id>/apply-finalize',
@@ -382,7 +465,7 @@ def dc_sync_ux_apply_finalize(provider_id, service_id):
     csrf = request.args.get('_csrf')
     current_app.logger.debug(f"csrf: {csrf}")
     params = dict(request.args)
-    del params['_csrf']
+    params.pop('_csrf', None)
     try:
         validate_csrf(csrf)
     except:
@@ -394,58 +477,227 @@ def dc_sync_ux_apply_finalize(provider_id, service_id):
 @can_access_domain
 def dc_sync_ux_apply_do_finalize(provider_id, service_id, domain_name, host, params):
     current_app.logger.debug(f'dc_sync_ux_apply_do_finalize {provider_id} {service_id} {domain_name} {params}')
-
-    domain = Domain.query.filter(Domain.name == domain_name).first()
-    if not domain:
-        abort(404)
-
-    # Query domain's rrsets from PowerDNS API
-    rrsets = Record().get_rrsets(domain.name)
-    # API server might be down, misconfigured
-    if not rrsets:
-        abort(500)
-    records = load_records(rrsets)
-    dc_records = transform_records_to_dc_format(domain_name, records)
-    current_app.logger.debug(f'transformed RRs: {dc_records}')
-
-    group_ids, key, qs, sig = extract_domain_connect_params(params)
-
-    dc_error = None
-    dc_apply_result = None
-    try:
-        dc = DomainConnect(provider_id, service_id, Setting().get('dc_template_folder'),
-                           redir_template_records=redir_template_records)
-        dc_apply_result = dc.apply_template(dc_records, domain_name, host, params,
-                                            group_ids=group_ids,
-                                            qs=qs, sig=sig, key=key, multi_aware=True)
-        current_app.logger.debug(f'template apply result: {dc_apply_result}')
-        dc_apply_result = (
-            transform_records_to_pdns_format(domain_name, dc_apply_result[0]),
-            transform_records_to_pdns_format(domain_name, dc_apply_result[1]),
-            transform_records_to_pdns_format(domain_name, dc_apply_result[2]),
-        )
-        current_app.logger.debug(f'template apply result after transform to pdns: {dc_apply_result}')
-        apply_dc_template_to_zone(domain_name, dc_apply_result, provider_id,
-                                  service_id, host, current_user.username, domain.id)
-        rrsets = Record().get_rrsets(domain.name)
-        records = load_records(rrsets)
-    except Exception as e:
-        dc_error = f'[{type(e).__name__}] {e}'
+    params = dict(params)
+    instance_id = params.pop(DC_INSTANCE_PARAM, None)
+    state = _compute_apply(provider_id, service_id, domain_name, host, params, instance_id)
+    if state['result'] is not None:
+        try:
+            result = state['result']
+            dc_comments = dc_comments_for_zone(domain_name, result.final) \
+                if state['tracking'] else None
+            apply_dc_template_to_zone(domain_name, apply_result_to_pdns_format(domain_name, result),
+                                      provider_id, service_id, host, current_user.username,
+                                      state['domain'].id, dc_comments=dc_comments)
+        except Exception as e:
+            state['dc_error'] = f'[{type(e).__name__}] {e}'
 
     return render_template('dc_apply_step2.html',
-                           domain=domain,
-                           records=records,
-                           current_user=current_user,
-                           providerId=provider_id,
-                           providerName=dc.data["providerName"],
-                           serviceId=service_id,
-                           serviceName=dc.data["serviceName"],
-                           dc_error=dc_error,
+                           **_apply_page_context(provider_id, service_id, state),
                            dc_redirect_link=add_query_params(
                                params["redirect_uri"],
                                dict(filter(lambda val: val[0] == "state", params.items()))
                            ) if "redirect_uri" in params else None
                            )
+
+
+# Removing a template from a zone (zone page, Domain Connect templates card)
+
+def _zone_with_ownership(domain_name):
+    """The zone's records (RecordEntry), its ownership map and its records
+    in the zone-record model with ids and ``_dc2``."""
+    rrsets = Record().get_rrsets(domain_name)
+    # API server might be down, misconfigured
+    if not rrsets:
+        abort(500)
+    records = load_records(rrsets)
+    ownership = zone_ownership(rrsets)
+    return records, ownership, transform_records_to_dc_format(domain_name, records, ownership)
+
+
+def _template_args():
+    return (request.args.get('providerId', ''), request.args.get('serviceId', ''),
+            request.args.get('host', ''))
+
+
+def _compute_remove(domain_name, provider_id, service_id, host):
+    """Compute the removal of a template (all its instances on ``host``) from
+    a zone; a state dict as _compute_apply returns."""
+    domain = Domain.query.filter(Domain.name == domain_name).first()
+    if not domain or not Setting().get('dc_track_templates'):
+        abort(404)
+    records, ownership, dc_records = _zone_with_ownership(domain.name)
+    names = template_names()
+    state = {'domain': domain, 'records': records, 'tracking': True, 'remove': True,
+             'result': None, 'view': None, 'dc_error': None,
+             'names': names(provider_id, service_id) or {}}
+    applied = {(t['providerId'], t['serviceId'], t['host']) for t in zone_templates(ownership)}
+    if (provider_id, service_id, host) not in applied:
+        state['dc_error'] = (f'The template {provider_id}/{service_id} is not applied '
+                             f'to host {host or "@"} of this zone')
+        return state
+    try:
+        result = remove_template(dc_records, provider_id, service_id, host)
+        current_app.logger.debug(f'template remove result: {result}')
+        state['result'] = result
+        state['view'] = apply_view(domain.name, records, ownership, apply_result_changes(result),
+                                   provider_id, service_id, host, True, names)
+    except Exception as e:
+        state['dc_error'] = f'[{type(e).__name__}] {e}'
+    return state
+
+
+@dc_api_bp.route('/zone/<path:domain_name>/templates/remove', methods=['GET'])
+@login_required
+@can_access_domain
+def dc_zone_template_remove(domain_name):
+    """Confirmation screen of a template removal."""
+    provider_id, service_id, host = _template_args()
+    state = _compute_remove(domain_name, provider_id, service_id, host)
+    return render_template('dc_apply_step1.html',
+                           **_apply_page_context(provider_id, service_id, state),
+                           dc_finalize_link=url_for(
+                               'domainconnect.dc_zone_template_remove_finalize',
+                               domain_name=domain_name, providerId=provider_id,
+                               serviceId=service_id, host=host, _csrf=generate_csrf()))
+
+
+@dc_api_bp.route('/zone/<path:domain_name>/templates/remove-finalize', methods=['GET'])
+@login_required
+@can_access_domain
+def dc_zone_template_remove_finalize(domain_name):
+    """Remove a template, as shown on the confirmation screen."""
+    provider_id, service_id, host = _template_args()
+    try:
+        validate_csrf(request.args.get('_csrf'))
+    except Exception:
+        return redirect(url_for('domainconnect.dc_zone_template_remove', domain_name=domain_name,
+                                providerId=provider_id, serviceId=service_id, host=host))
+    state = _compute_remove(domain_name, provider_id, service_id, host)
+    if state['result'] is not None:
+        try:
+            result = state['result']
+            apply_dc_template_to_zone(domain_name, apply_result_to_pdns_format(domain_name, result),
+                                      provider_id, service_id, host, current_user.username,
+                                      state['domain'].id,
+                                      dc_comments=dc_comments_for_zone(domain_name, result.final),
+                                      remove=True)
+        except Exception as e:
+            state['dc_error'] = f'[{type(e).__name__}] {e}'
+    return render_template('dc_apply_step2.html',
+                           **_apply_page_context(provider_id, service_id, state),
+                           dc_redirect_link=None)
+
+
+# Records added and removed by hand in the zone editor (routes/domain.record_apply)
+
+# Set in the editor's save request (JSON) to remove the templates that need a
+# record the user removed or changed; otherwise only the user's changes are
+# saved and the templates stay applied
+DC_CASCADE_PARAM = '_dc_cascade'
+
+
+def _editor_records(domain_name, submitted_records):
+    """``{record id: submitted record}`` and the zone-record model records
+    (with ids) of the records the zone editor submitted, converted as
+    Record.apply converts them."""
+    record = Record()
+    by_id, dc_records = {}, []
+    for submitted in submitted_records:
+        entries = load_records(record.build_rrsets(domain_name, [copy.deepcopy(submitted)]))
+        for entry in entries:
+            dc_record = transform_record_to_dc_format(domain_name, entry)
+            if dc_record['id'] not in by_id:
+                by_id[dc_record['id']] = submitted
+                dc_records.append(dc_record)
+    return by_id, dc_records
+
+
+def _hand_edit(domain_name, submitted_records, cascade):
+    """The library's edit (EditResult) of the records the user removed and
+    added in the zone editor, and ``{record id: submitted record}``; None
+    without template tracking, ownership in the zone or a record change.
+
+    :raises: what edit_records raises (e.g. InvalidData)
+    """
+    if not Setting().get('dc_track_templates'):
+        return None, None
+    _, ownership, current = _zone_with_ownership(domain_name)
+    if not ownership:
+        return None, None
+    submitted, dc_records = _editor_records(domain_name, submitted_records)
+    current_ids = {r['id'] for r in current}
+    remove = [r['id'] for r in current if r['id'] not in submitted]
+    add = [{k: v for k, v in r.items() if k != 'id'} for r in dc_records
+           if r['id'] not in current_ids]
+    if not remove and not add:
+        return None, None
+    result = edit_records(current, remove=remove, add=add, cascade=cascade, conflicts='none')
+    current_app.logger.debug(f'hand edit result: {result}')
+    return result, submitted
+
+
+def dc_record_edit(domain_name, submitted_records, jdata):
+    """Hook of the zone editor's save (routes/domain.record_apply): returns
+    the records to save and the Domain Connect comments for Record.apply.
+
+    With template tracking, the ownership follows the library's edit: with
+    ``_dc_cascade`` set in ``jdata``, the templates that need a record the
+    user removed are removed too (their other records go), else only the
+    user's changes are saved. Without tracking, or if the library cannot
+    process the zone, the records are saved as submitted."""
+    cascade = bool(jdata.get(DC_CASCADE_PARAM))
+    try:
+        result, submitted = _hand_edit(domain_name, submitted_records, cascade)
+    except Exception as e:
+        current_app.logger.warning(f'Domain Connect cannot process the record changes: {e}')
+        return submitted_records, None
+    if result is None:
+        return submitted_records, None
+    if cascade:
+        submitted_records = dc_records_to_save(domain_name, result.final, submitted)
+    return submitted_records, dc_comments_for_zone(domain_name, result.final)
+
+
+@dc_api_bp.route('/zone/<path:domain_name>/edit-check', methods=['POST'])
+@login_required
+@can_access_domain
+def dc_zone_edit_check(domain_name):
+    """Which templates the zone editor's changes (``{'record': [...]}``, as
+    for /domain/<name>/apply) would break: ``{'templates': [...], 'records':
+    [...]}``, the instances that need a removed record and the other records
+    that removing them deletes or changes. Empty if none."""
+    jdata = request.get_json(silent=True) or {}
+    empty = jsonify({'templates': [], 'records': []})
+    try:
+        result, submitted = _hand_edit(domain_name, jdata.get('record') or [], cascade=True)
+    except Exception as e:
+        current_app.logger.warning(f'Domain Connect cannot check the record changes: {e}')
+        return empty
+    if result is None or not result.removed_instances:
+        return empty
+    names = template_names()
+    templates = []
+    for instance in result.removed_instances:
+        n = names(instance.get('providerId'), instance.get('serviceId')) or {}
+        templates.append({'providerId': instance.get('providerId'),
+                          'serviceId': instance.get('serviceId'),
+                          'providerName': n.get('providerName') or instance.get('providerId'),
+                          'serviceName': n.get('serviceName') or instance.get('serviceId'),
+                          'host': instance.get('host') or '', 'id': instance.get('id')})
+    # records the user kept that go with the templates
+    changes = apply_result_changes(result)
+    records = [dict(transform_record_to_pdns_format(domain_name, r), change='delete')
+               for r in changes.deleted if r.get('id') in submitted]
+    records += [dict(transform_record_to_pdns_format(domain_name, after), change='change',
+                     before_data=transform_record_to_pdns_format(domain_name, before)['data'])
+                for before, after in changes.changed if before.get('id') in submitted]
+    # records the removal writes (e.g. an SPF record rebuilt without the
+    # templates' rules): created by the library, not submitted by the user
+    for r in changes.created:
+        pdns = transform_record_to_pdns_format(domain_name, r, fqdn=True)
+        if record_id(pdns['name'], pdns['type'], pdns['data']) not in submitted:
+            records.append(dict(transform_record_to_pdns_format(domain_name, r), change='add'))
+    return jsonify({'templates': templates, 'records': records})
 
 
 @dc_api_bp.route('/admin/templates', methods=['GET'])
@@ -475,6 +727,30 @@ def template_edit_post(provider_id=None, service_id=None):
     return template_edit_post_intern(provider_id=provider_id, service_id=service_id)
 
 
+def _submitted_variables(templ):
+    """The variables, groups and group variables to show after a template
+    error, so that the values the user entered are kept: the variables of the
+    template with the submitted values if the template is valid JSON (templ
+    not None), otherwise the submitted values as they are."""
+    submitted = {k: v for k, v in request.form.items()
+                 if not k.startswith('_') and k != 'group'}
+    submitted.setdefault('domain', '')
+    submitted.setdefault('host', '')
+    if templ is None:
+        return submitted, [], {}
+    try:
+        variables = DomainConnectTemplates.get_variable_names(templ, request.form)
+    except Exception:
+        variables = submitted
+    try:
+        groups = DomainConnectTemplates.get_group_ids(templ)
+        group_variables = {g: DomainConnectTemplates.get_variable_names(templ, request.form, g)
+                           for g in groups}
+    except Exception:
+        groups, group_variables = [], {}
+    return variables, groups, group_variables
+
+
 def template_edit_post_intern(provider_id=None, service_id=None, free_editor=False):
     current_app.jinja_env.globals.update(can_access_domain=dc_can_access_domain)
     result = None
@@ -497,8 +773,10 @@ def template_edit_post_intern(provider_id=None, service_id=None, free_editor=Fal
             testdata = {}
     except Exception:
         testdata = {}
+    parsed = False
     try:
         templ = json.loads(request.form["_template"])
+        parsed = isinstance(templ, dict)
         templlist = DomainConnectTemplates(template_path=Setting().get('dc_template_folder'))
         templlist.validate_template(templ)
         try:
@@ -533,6 +811,7 @@ def template_edit_post_intern(provider_id=None, service_id=None, free_editor=Fal
                                                     params=request.form,
                                                     ignore_signature=_ignore_signature,
                                                     multi_aware=_multi_aware)
+                dc_apply_result = apply_result_to_lists(dc_apply_result)
                 result = transform_records_to_pdns_format(_domain, dc_apply_result[2], True)
                 apply_state_token = encode_apply_state(
                     template=templ,
@@ -553,6 +832,8 @@ def template_edit_post_intern(provider_id=None, service_id=None, free_editor=Fal
         templateerror = f"Invalid JSON format: {jex}"
     except Exception as gex:
         templateerror = f"Template validation error: {gex}"
+    if templateerror:
+        variables, groups, group_variables = _submitted_variables(templ if parsed else None)
     return render_template('dc_template_edit.html', new=service_id is None or provider_id is None,
                            template_raw=request.form["_template"], template=templ,
                            params=variables,
@@ -571,9 +852,7 @@ def template_edit_post_intern(provider_id=None, service_id=None, free_editor=Fal
 @login_required
 def template_edit(provider_id, service_id):
     current_app.jinja_env.globals.update(can_access_domain=dc_can_access_domain)
-    dc = DomainConnect(provider_id, service_id, template_path=Setting().get('dc_template_folder'),
-                       redir_template_records=redir_template_records)
-    template = dc.data
+    template = load_dc_template(provider_id, service_id).data
     groups = DomainConnectTemplates.get_group_ids(template)
     group_variables = {}
     for g in groups:

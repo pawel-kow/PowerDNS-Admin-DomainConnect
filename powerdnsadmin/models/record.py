@@ -8,6 +8,7 @@ from urllib.parse import quote_plus, urljoin
 from itertools import groupby
 
 from .. import utils
+from ..lib.dc_ownership import split_dc_comment, take_dc_comments, add_dc_comments_to_payload
 from .base import db
 from .setting import Setting
 from .domain import Domain
@@ -66,6 +67,8 @@ class Record(object):
             if len(r['records']) == 0:
                 continue
 
+            # Domain Connect ownership is kept in a comment of its own
+            split_dc_comment(r)
             while len(r['comments'])<len(r['records']):
                 r['comments'].append({"content": "", "account": ""})
             r['records'], r['comments'] = (list(t) for t in zip(*sorted(zip(r['records'], r['comments']), key=by_record_content_pair)))
@@ -272,6 +275,10 @@ class Record(object):
                     zone_has_comments = True
                     del comment['modified_at']
 
+        # Domain Connect comments are written separately (see apply)
+        self.current_dc_comments = take_dc_comments(current_rrsets)
+        zone_has_comments = zone_has_comments or any(c['dc'] for c in self.current_dc_comments.values())
+
         # List of rrsets to be added
         new_rrsets = {"rrsets": []}
         for r in submitted_rrsets:
@@ -346,11 +353,12 @@ class Record(object):
             'rrsets': deletes + replaces
         }
 
-    def apply(self, domain_name, submitted_records):
+    def apply(self, domain_name, submitted_records, dc_comments=None):
         """
         Apply record changes to a zone. This function
         will make 1 call to the PDNS API to DELETE and
         REPLACE records (rrsets)
+        dc_comments: Domain Connect comments to write (lib/dc_ownership.add_dc_comments_to_payload)
         """
         current_app.logger.debug(
             "submitted_records: {}".format(submitted_records))
@@ -365,6 +373,7 @@ class Record(object):
 
         # Submit the changes to PDNS API
         try:
+            add_dc_comments_to_payload(api_payload, getattr(self, 'current_dc_comments', {}), dc_comments)
             if api_payload["rrsets"]:
                 result = self.apply_rrsets(domain_name, api_payload)
                 if 'error' in result.keys():

@@ -223,3 +223,9 @@ def test_build_database_uri_rejects_extra_params_alone(
 
     with pytest.raises(ValueError, match='DATABASE_NAME is required'):
         AppSettings.build_database_uri_from_environment()
+
+
+def test_domain_connect_template_tracking_is_on_by_default():
+    # The only test that pins this default; all others set it explicitly.
+    assert AppSettings.defaults['dc_track_templates'] is True
+    assert AppSettings.types['dc_track_templates'] is bool

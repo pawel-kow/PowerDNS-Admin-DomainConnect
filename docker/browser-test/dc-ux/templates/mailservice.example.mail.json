@@ -1,0 +1,14 @@
+{
+  "providerId": "mailservice.example",
+  "providerName": "Mail Service",
+  "serviceId": "mail",
+  "serviceName": "Hosted Mail",
+  "version": 1,
+  "description": "Routes the domain's mail to Mail Service",
+  "records": [
+    {"type": "MX", "host": "@", "pointsTo": "mx1.mailservice.example", "priority": 10, "ttl": 3600},
+    {"type": "SPFM", "host": "@", "spfRules": "include:spf.mailservice.example"},
+    {"type": "TXT", "host": "@", "data": "mailservice-verification=%token%", "ttl": 3600,
+     "txtConflictMatchingMode": "Prefix", "txtConflictMatchingPrefix": "mailservice-verification="}
+  ]
+}

@@ -1,0 +1,30 @@
+---
+name: Plan folder
+
+# .plan/ holds working notes for a branch (implementation state, open
+# points). They are checked in while the work is in progress, but must be
+# removed before the pull request is merged.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  plan-folder-empty:
+    name: No files in .plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check that .plan has no files
+        run: |
+          files="$(git ls-files -- .plan)"
+          if [ -n "$files" ]; then
+            echo "::error::Remove the .plan folder before merging. It contains:"
+            echo "$files"
+            exit 1
+          fi
+          echo "No files in .plan"
