@@ -131,8 +131,13 @@ def test_apply_result_lists_skip_ownership_only_changes():
     assert [r['data'] for r in deleted] == ['old.example.net']
     assert sorted(r['data'] for r in final) == ['keep', 'mail.example.net']
 
-    added, deleted, final = apply_result_to_pdns_format(DOMAIN, result)
-    assert added == [{'type': 'MX', 'name': '@', 'ttl': 600,
-                      'data': '10 mail.example.net'}]
-    assert deleted == [{'type': 'MX', 'name': '@', 'ttl': 600,
-                        'data': '5 old.example.net'}]
+    # The MX replacement is a change, as the library reports it; the TXT
+    # record whose ownership only changed is not
+    changes = apply_result_to_pdns_format(DOMAIN, result)
+    assert changes.created == []
+    assert changes.deleted == []
+    assert changes.changed == [(
+        {'type': 'MX', 'name': '@', 'ttl': 600, 'data': '5 old.example.net'},
+        {'type': 'MX', 'name': '@', 'ttl': 600, 'data': '10 mail.example.net'},
+    )]
+    assert sorted(r['data'] for r in changes.final) == ['"keep"', '10 mail.example.net']

@@ -297,3 +297,49 @@ def test_apply_without_template_tracking_writes_no_ownership(app, client,
     rrsets = requests.get(api, headers=headers, timeout=10).json()['rrsets']
     assert not [c for r in rrsets for c in r['comments']
                 if c['account'] == 'domainconnect']
+
+
+def test_apply_preview_shows_changed_records(app, client, template_folder,
+                                             zone, monkeypatch):
+    monkeypatch.setitem(app.config, 'DC_TRACK_TEMPLATES', True)
+    with app.app_context():
+        api = (f"{Setting().get('pdns_api_url')}"
+               f'/api/v1/servers/localhost/zones/{ZONE}.')
+        headers = {'X-API-Key': Setting().get('pdns_api_key')}
+    response = requests.patch(api, headers=headers, timeout=10, json={'rrsets': [{
+        'name': f'{ZONE}.', 'type': 'MX', 'ttl': 600, 'changetype': 'REPLACE',
+        'records': [{'content': '20 mx.old.example.', 'disabled': False}]}]})
+    assert response.status_code == 204, response.text
+    login(app, client)
+
+    body = client.get(f'{APPLY_URL}?domain={ZONE}&ip=192.0.2.8').get_data(as_text=True)
+    assert 'Domain Connect error' not in body
+    changed = body.split('Records to change', 1)[1].split('Records to delete', 1)[0]
+    assert '<del class="text-danger">20 mx.old.example</del>' in changed
+    assert '<ins class="text-success">10 mail.example.net</ins>' in changed
+    deleted = body.split('Records to delete', 1)[1].split('Final zone', 1)[0]
+    assert 'mx.old.example' not in deleted
+
+
+def test_free_editor_keeps_entered_values_after_a_template_error(client,
+                                                                template_folder):
+    page = client.get(FREE_EDITOR_URL)
+    broken = json.loads(json.dumps(TEMPLATE))
+    broken['records'].append({'type': 'SPFM', 'host': '@', 'spfRules': 'inclde:x.example'})
+
+    for template in (json.dumps(broken), '{"not": "closed"'):
+        response = client.post(FREE_EDITOR_URL, data={
+            '_csrf_token': csrf_token(page),
+            '_template': template,
+            '_test_template': 'true',
+            '_testdata': '{}',
+            'domain': 'kept.example',
+            'host': 'sub',
+            'ip': '192.0.2.77',
+        })
+        body = response.get_data(as_text=True)
+        assert response.status_code == 200
+        assert 'Error parsing template variables' in body
+        assert 'value="kept.example"' in body
+        assert 'value="sub"' in body
+        assert 'id="param_ip"' in body and 'value="192.0.2.77"' in body

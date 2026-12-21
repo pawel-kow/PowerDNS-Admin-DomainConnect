@@ -32,9 +32,13 @@ async function setEditorText(page, text) {
   await page.evaluate(t => window.editor.set({ text: t }), text);
 }
 
-async function apply(page, provider, service, query, prefix) {
+async function apply(page, provider, service, query, prefix, expectChanged) {
   const url = `${BASE}/dc/sync/v2/domainTemplates/providers/${provider}/services/${service}/apply?domain=${ZONE}${query}`;
   await page.goto(url);
+  if (expectChanged) {
+    const changed = await page.locator('#dc_changed_records').innerText();
+    if (!changed.includes(expectChanged)) throw new Error(`no changed record ${expectChanged}`);
+  }
   await shot(page, `${prefix}-1-preview`);
   const finalize = page.locator('a[href*="apply-finalize"]').first();
   await finalize.click();
@@ -77,14 +81,8 @@ async function apply(page, provider, service, query, prefix) {
   await page.waitForLoadState('load');
   await shot(page, 'editor-5-error');
 
-  // Fixed again: the failed validation cleared the parameters, so check the
-  // template and enter them again
+  // Fixed again; the values entered before the error are still there
   await setEditorText(page, JSON.stringify(TEMPLATE, null, 2));
-  await page.click('.button_reload_params');
-  await page.waitForLoadState('load');
-  await page.locator('#param_token').waitFor();
-  await page.fill('#param_domain', ZONE);
-  await page.fill('#param_token', 'abc123');
   await page.click('.button_submit_params');
   await page.waitForLoadState('load');
   await page.locator('#tbl_records').waitFor();
@@ -99,7 +97,8 @@ async function apply(page, provider, service, query, prefix) {
 
   await page.goto(`${BASE}/domain/${ZONE}`);
   await shot(page, 'zone-0-before');
-  await apply(page, 'mailservice.example', 'mail', '&token=abc123', 'apply1');
+  // The zone's MX is replaced by the template's: shown as a changed record
+  await apply(page, 'mailservice.example', 'mail', '&token=abc123', 'apply1', 'mx1.mailservice.example');
   await page.goto(`${BASE}/domain/${ZONE}`);
   await shot(page, 'zone-1-after-first');
   await apply(page, 'newsletter.example', 'campaigns', '', 'apply2');

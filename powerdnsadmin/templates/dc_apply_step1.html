@@ -42,10 +42,9 @@
                         <i class="fa-solid fa-save"></i>&nbsp;Apply template
                     </a>
                 </p>
-                {% set dc_tables = [[dc_add_records, "Records to add"], [dc_delete_records, "Records to delete"], [dc_final_zone, "Final zone"]] %}
-                {% for dc_table in dc_tables %}
+                {% macro dc_records_table(records, title) %}
                     <div class="card card-outline card-primary shadow mb-3">
-                        <div class="card-header"><h3 class="card-title">{{ dc_table[1] }}</h3></div>
+                        <div class="card-header"><h3 class="card-title">{{ title }}</h3></div>
                         <div class="card-body table-responsive">
                             <table class="table table-bordered table-striped table-hover table-sm">
                                 <thead>
@@ -57,7 +56,7 @@
                                 </tr>
                                 </thead>
                                 <tbody>
-                                {% for record in dc_table[0] %}
+                                {% for record in records %}
                                     <tr class="row_record">
                                         <td>{{ record.name }}</td>
                                         <td>{{ record.type }}</td>
@@ -69,7 +68,45 @@
                             </table>
                         </div>
                     </div>
-                {% endfor %}
+                {% endmacro %}
+                {{ dc_records_table(dc_add_records, "Records to add") }}
+                <div class="card card-outline card-primary shadow mb-3" id="dc_changed_records">
+                    <div class="card-header"><h3 class="card-title">Records to change</h3></div>
+                    <div class="card-body table-responsive">
+                        <table class="table table-bordered table-striped table-hover table-sm">
+                            <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Type</th>
+                                <th>TTL</th>
+                                <th>Data</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            {% for before, after in dc_change_records %}
+                                <tr class="row_record">
+                                    <td>{{ after.name }}</td>
+                                    <td>{{ after.type }}</td>
+                                    <td>
+                                        {% if before.ttl != after.ttl %}
+                                            <del class="text-danger">{{ before.ttl }}</del><br>
+                                            <ins class="text-success">{{ after.ttl }}</ins>
+                                        {% else %}{{ after.ttl }}{% endif %}
+                                    </td>
+                                    <td>
+                                        {% if before.data != after.data %}
+                                            <del class="text-danger">{{ before.data }}</del><br>
+                                            <ins class="text-success">{{ after.data }}</ins>
+                                        {% else %}{{ after.data }}{% endif %}
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                {{ dc_records_table(dc_delete_records, "Records to delete") }}
+                {{ dc_records_table(dc_final_zone, "Final zone") }}
             {% else %}
                 <div class="alert alert-danger" role="alert">Domain Connect error: {{ dc_error }}</div>
             {% endif %}

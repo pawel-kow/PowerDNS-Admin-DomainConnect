@@ -338,9 +338,10 @@ def dc_sync_ux_apply_do(provider_id, service_id, domain_name, host, params):
                            serviceId=service_id,
                            serviceName=dc.data["serviceName"],
                            dc_error=dc_error,
-                           dc_add_records=dc_apply_result[0] if dc_apply_result is not None else None,
-                           dc_delete_records=dc_apply_result[1] if dc_apply_result is not None else None,
-                           dc_final_zone=dc_apply_result[2] if dc_apply_result is not None else None,
+                           dc_add_records=dc_apply_result.created if dc_apply_result is not None else None,
+                           dc_change_records=dc_apply_result.changed if dc_apply_result is not None else None,
+                           dc_delete_records=dc_apply_result.deleted if dc_apply_result is not None else None,
+                           dc_final_zone=dc_apply_result.final if dc_apply_result is not None else None,
                            dc_finalize_link=f'{url_for("domainconnect.dc_sync_ux_apply_finalize", provider_id=provider_id, service_id=service_id)}'
                                             f'?{request.query_string.decode("ascii")}'
                                             f'&_csrf={generate_csrf()}'
@@ -471,6 +472,30 @@ def template_edit_post(provider_id=None, service_id=None):
     return template_edit_post_intern(provider_id=provider_id, service_id=service_id)
 
 
+def _submitted_variables(templ):
+    """The variables, groups and group variables to show after a template
+    error, so that the values the user entered are kept: the variables of the
+    template with the submitted values if the template is valid JSON (templ
+    not None), otherwise the submitted values as they are."""
+    submitted = {k: v for k, v in request.form.items()
+                 if not k.startswith('_') and k != 'group'}
+    submitted.setdefault('domain', '')
+    submitted.setdefault('host', '')
+    if templ is None:
+        return submitted, [], {}
+    try:
+        variables = DomainConnectTemplates.get_variable_names(templ, request.form)
+    except Exception:
+        variables = submitted
+    try:
+        groups = DomainConnectTemplates.get_group_ids(templ)
+        group_variables = {g: DomainConnectTemplates.get_variable_names(templ, request.form, g)
+                           for g in groups}
+    except Exception:
+        groups, group_variables = [], {}
+    return variables, groups, group_variables
+
+
 def template_edit_post_intern(provider_id=None, service_id=None, free_editor=False):
     current_app.jinja_env.globals.update(can_access_domain=dc_can_access_domain)
     result = None
@@ -493,8 +518,10 @@ def template_edit_post_intern(provider_id=None, service_id=None, free_editor=Fal
             testdata = {}
     except Exception:
         testdata = {}
+    parsed = False
     try:
         templ = json.loads(request.form["_template"])
+        parsed = isinstance(templ, dict)
         templlist = DomainConnectTemplates(template_path=Setting().get('dc_template_folder'))
         templlist.validate_template(templ)
         try:
@@ -550,6 +577,8 @@ def template_edit_post_intern(provider_id=None, service_id=None, free_editor=Fal
         templateerror = f"Invalid JSON format: {jex}"
     except Exception as gex:
         templateerror = f"Template validation error: {gex}"
+    if templateerror:
+        variables, groups, group_variables = _submitted_variables(templ if parsed else None)
     return render_template('dc_template_edit.html', new=service_id is None or provider_id is None,
                            template_raw=request.form["_template"], template=templ,
                            params=variables,

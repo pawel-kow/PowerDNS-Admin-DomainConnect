@@ -20,6 +20,7 @@ from .dc_ownership import record_id, build_dc_comment
 from domainconnectzone import InvalidData
 from domainconnectzone.txtutil import parse_txt_data
 import json
+from collections import namedtuple
 import urllib.parse as urlparse
 from urllib.parse import urlencode, quote
 
@@ -169,30 +170,52 @@ def transform_records_to_pdns_format(domain_name, records, fqdn=False):
     return ret
 
 
+DcChanges = namedtuple('DcChanges', 'created deleted changed final')
+
+
+def _record_content(record):
+    return {k: v for k, v in record.items() if not k.startswith('_') and k != 'id'}
+
+
+def apply_result_changes(result):
+    """Turn a domainconnectzone.v2 ApplyResult into :class:`DcChanges`
+    (records to add, to delete, ``(before, after)`` changes, final zone), as
+    the library reports them. Changes of the ownership metadata only
+    (``_dc2``) are left out, as they do not change the record."""
+    changed = [(before, after) for before, after in result.changed
+               if _record_content(before) != _record_content(after)]
+    return DcChanges(list(result.created), list(result.deleted), changed, result.final)
+
+
 def apply_result_to_lists(result):
     """Turn a domainconnectzone.v2 ApplyResult into the lists
-    (records to add, records to delete, final zone).
-
-    Each change contributes its *after* record to the additions and its
-    *before* record to the deletions. Changes of the ownership metadata only
-    (``_dc2``) are left out, as PowerDNS does not store it.
-    """
-    def content(record):
-        return {k: v for k, v in record.items() if not k.startswith('_') and k != 'id'}
-
-    changed = [(before, after) for before, after in result.changed
-               if content(before) != content(after)]
+    (records to add, records to delete, final zone): each change contributes
+    its *after* record to the additions and its *before* record to the
+    deletions."""
+    changes = apply_result_changes(result)
     return (
-        result.created + [after for _, after in changed],
-        result.deleted + [before for before, _ in changed],
-        result.final,
+        changes.created + [after for _, after in changes.changed],
+        changes.deleted + [before for before, _ in changes.changed],
+        changes.final,
     )
 
 
 def apply_result_to_pdns_format(domain_name, result):
-    """Convert an ApplyResult into PowerDNS-format (add, delete, final) lists."""
-    return tuple(transform_records_to_pdns_format(domain_name, records)
-                 for records in apply_result_to_lists(result))
+    """Convert an ApplyResult into :class:`DcChanges` of PowerDNS-format
+    records; ``changed`` holds ``(before, after)`` pairs."""
+    changes = apply_result_changes(result)
+
+    def pdns(records):
+        return transform_records_to_pdns_format(domain_name, records)
+
+    return DcChanges(
+        pdns(changes.created),
+        pdns(changes.deleted),
+        [(transform_record_to_pdns_format(domain_name, before),
+          transform_record_to_pdns_format(domain_name, after))
+         for before, after in changes.changed],
+        pdns(changes.final),
+    )
 
 
 def strip_query_param(query_string, name):
@@ -233,7 +256,7 @@ def apply_dc_template_to_zone(domain_name, dc_output, provider_id,
     service_id, host, username, domain_id, dc_comments=None):
     try:
         r = Record()
-        submitted_record = [_submitted_record(domain_name, x) for x in dc_output[2]]
+        submitted_record = [_submitted_record(domain_name, x) for x in dc_output.final]
         current_app.logger.debug(f'RRs to save: {submitted_record}')
 
         result = r.apply(domain_name, submitted_record, dc_comments=dc_comments)
