@@ -228,7 +228,7 @@ def test_apply_tracks_template_ownership_in_comments(app, client,
                                                      template_folder, zone,
                                                      monkeypatch):
     from powerdnsadmin.lib.dc_ownership import parse_dc_comment, record_id
-    monkeypatch.setitem(app.config, 'DC_TRACK_TEMPLATES', True)
+    # Template tracking is on by default
     with app.app_context():
         api = (f"{Setting().get('pdns_api_url')}"
                f'/api/v1/servers/localhost/zones/{ZONE}.')
@@ -273,3 +273,25 @@ def test_apply_tracks_template_ownership_in_comments(app, client,
     page = client.get(f'/domain/{ZONE}')
     assert page.status_code == 200
     assert entries[0]['id'] not in page.get_data(as_text=True)
+
+
+def test_apply_without_template_tracking_writes_no_ownership(app, client,
+                                                             template_folder,
+                                                             zone, monkeypatch):
+    monkeypatch.setitem(app.config, 'DC_TRACK_TEMPLATES', False)
+    with app.app_context():
+        api = (f"{Setting().get('pdns_api_url')}"
+               f'/api/v1/servers/localhost/zones/{ZONE}.')
+        headers = {'X-API-Key': Setting().get('pdns_api_key')}
+    login(app, client)
+
+    preview = client.get(f'{APPLY_URL}?domain={ZONE}&ip=192.0.2.8')
+    body = preview.get_data(as_text=True)
+    assert 'Domain Connect error' not in body
+    finalize = unescape(re.search(r'href="([^"]+apply-finalize[^"]+)"', body)[1])
+    assert 'Domain Connect error' not in client.get(finalize).get_data(as_text=True)
+
+    assert zone()[(f'{ZONE}.', 'A')] == ['192.0.2.8']
+    rrsets = requests.get(api, headers=headers, timeout=10).json()['rrsets']
+    assert not [c for r in rrsets for c in r['comments']
+                if c['account'] == 'domainconnect']
