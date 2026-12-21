@@ -18,8 +18,8 @@ from ..lib.domainconnect_schema import (
     DomainConnectSettingsSchema,
 )
 from ..lib.dc_utils import *
-from ..lib.dc_ownership import zone_ownership
-from ..lib.dc_apply_view import apply_view
+from ..lib.dc_ownership import record_id, zone_ownership
+from ..lib.dc_apply_view import apply_view, owner_badges, zone_templates
 
 from ..lib.errors import (
     StructuredException,
@@ -422,6 +422,24 @@ def template_names(applied=None):
                               'serviceName': data.get('serviceName')}
         return names[key]
     return lookup
+
+
+def dc_zone_page_context(domain, rrsets, records):
+    """Template variables of the Domain Connect parts of the zone page
+    (``templates/dc_zone_macros.html``): with template tracking on,
+    ``dc_templates`` (the templates applied to the zone) and ``dc_owners``
+    (the owner badges of each entry of ``records``, in order)."""
+    if not Setting().get('dc_track_templates'):
+        return {'dc_templates': [], 'dc_owners': []}
+    ownership = zone_ownership(rrsets)
+    names = template_names()
+    return {
+        'dc_templates': zone_templates(ownership, names),
+        # by the record as shown; an IPv6 PTR name shown as an address
+        # (pretty_ipv6_ptr) gets no badge
+        'dc_owners': [owner_badges(ownership.get(record_id(r.name, r.type, r.data)), names)
+                      for r in records],
+    }
 
 
 def load_dc_template(provider_id, service_id):

@@ -277,13 +277,29 @@ def test_apply_tracks_template_ownership_in_comments(app, client,
     # The ownership comment is not shown as a record comment
     page = client.get(f'/domain/{ZONE}')
     assert page.status_code == 200
-    assert entries[0]['id'] not in page.get_data(as_text=True)
+    body = page.get_data(as_text=True)
+    assert '&#34;records&#34;' not in body and '"records"' not in body
 
     # The zone page lists the applied template above the records
-    body = page.get_data(as_text=True)
     templates = body.split('id="dc-zone-templates"', 1)[1].split('id="zone-editor-card"', 1)[0]
-    assert f'<td title="{PROVIDER}">Example Provider</td>' in templates
-    assert f'<td title="{SERVICE}">Website</td>' in templates
+    assert f'<span title="{PROVIDER}" data-bs-toggle="tooltip">Example Provider</span>' \
+        in templates
+    assert f'<span title="{SERVICE}" data-bs-toggle="tooltip">Website</span>' in templates
+
+    # and the owners of each record in the record table, ids on hover
+    table = body.split('id="tbl_records"', 1)[1].split('</table>', 1)[0]
+    assert '<th>Owner</th>' in table
+    # one header cell per column, or the owner column has no header
+    head, body_rows = table.split('</thead>', 1)
+    first_row = body_rows.split('</tr>', 1)[0]
+    assert len(re.findall(r'<th[\s>]', head)) == len(re.findall(r'<td[\s>]', first_row))
+    badge = (f'title="{PROVIDER}/{SERVICE}, instance {entries[0]["id"]}" '
+             'data-bs-toggle="tooltip">Example Provider: Website</span>')
+    rows = [r for r in table.split('<tr')[2:]]
+    a_row = next(r for r in rows if '192.0.2.9' in r)
+    assert badge in a_row
+    ns_row = next(r for r in rows if '>NS<' in r)
+    assert 'data-bs-toggle' not in ns_row
 
 
 def test_apply_without_template_tracking_writes_no_ownership(app, client,
@@ -306,7 +322,9 @@ def test_apply_without_template_tracking_writes_no_ownership(app, client,
     rrsets = requests.get(api, headers=headers, timeout=10).json()['rrsets']
     assert not [c for r in rrsets for c in r['comments']
                 if c['account'] == 'domainconnect']
-    assert 'id="dc-zone-templates"' not in client.get(f'/domain/{ZONE}').get_data(as_text=True)
+    page = client.get(f'/domain/{ZONE}').get_data(as_text=True)
+    assert 'id="dc-zone-templates"' not in page
+    assert '<th>Owner</th>' not in page
 
 
 def test_apply_preview_shows_changed_records(app, client, template_folder,
@@ -339,8 +357,9 @@ def test_apply_preview_shows_changed_records(app, client, template_folder,
         < body.index('id="dc_current_zone"') < body.index('id="dc_apply"')
     templates = body.split('id="dc_templates"', 1)[1].split('id="dc_record_changes"', 1)[0]
     assert 'Added' in templates
-    assert f'<td title="{PROVIDER}">Example Provider</td>' in templates
-    assert f'<td title="{SERVICE}">Website</td>' in templates
+    assert f'<span title="{PROVIDER}" data-bs-toggle="tooltip">Example Provider</span>' \
+        in templates
+    assert f'<span title="{SERVICE}" data-bs-toggle="tooltip">Website</span>' in templates
 
     # The result page shows the same zone table as the preview
     def final_zone(page):
@@ -353,7 +372,7 @@ def test_apply_preview_shows_changed_records(app, client, template_folder,
     # Owners are named by the template's provider and service names, the ids
     # (with the instance id chosen for the consent screen) are shown on hover
     instance = re.search(r'_dc_instance=([^&]+)', finalize)[1]
-    assert (f'title="{PROVIDER}/{SERVICE}, instance {instance}">'
+    assert (f'title="{PROVIDER}/{SERVICE}, instance {instance}" data-bs-toggle="tooltip">'
             'Example Provider: Website</span>') in final_zone(result)
 
 

@@ -1,0 +1,102 @@
+{# Domain Connect parts of the zone page (domain.html), kept here so that
+   domain.html only has one-line hooks. Import "with context": uses domain,
+   dc_templates and dc_owners (routes/domainconnect.dc_zone_page_context). #}
+{% import 'dc_apply_macros.html' as dc %}
+
+{# The owner column of the record table: editable zones with template
+   tracking and at least one template applied #}
+{% macro _owner_column() -%}
+    {{- 'y' if dc_templates and domain.type != 'Slave' -}}
+{%- endmacro %}
+
+{# Card above the record table: the templates applied to the zone #}
+{% macro templates_card() %}
+    {% if dc_templates %}
+        <div class="card card-outline card-primary shadow mb-3" id="dc-zone-templates">
+            <div class="card-header">
+                <h3 class="card-title">Domain Connect templates</h3>
+            </div>
+            <div class="card-body table-responsive">
+                <table class="table table-bordered table-sm mb-0" id="tbl_dc_zone_templates">
+                    <thead>
+                    <tr>
+                        <th>Provider</th>
+                        <th>Service</th>
+                        <th>Host</th>
+                        <th>Groups</th>
+                        <th>Records</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    {% for t in dc_templates %}
+                        <tr>
+                            <td><span {{ dc.hover(t.providerId) }}>{{ t.providerName }}</span></td>
+                            <td><span {{ dc.hover(t.serviceId) }}>{{ t.serviceName }}</span></td>
+                            <td>{{ t.host or '@' }}</td>
+                            <td>{{ t.groups | join(', ') }}</td>
+                            <td>{{ t.records }}</td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% endif %}
+{% endmacro %}
+
+{# The owners of a record are kept in a hidden column after the hidden
+   sorting column (the record editor, custom.js, reads cells 0-7 by index), and
+   shown as badges in the Comment cell by scripts(), not as part of the comment
+   (which the editor would submit). The header of editable zones has no cell
+   for the hidden sorting column: add one, so that each column has its own. #}
+{% macro owner_header() %}
+    {% if _owner_column() %}<th></th><th>Owner</th>{% endif %}
+{% endmacro %}
+
+{% macro owner_cell(index) %}
+    {% if _owner_column() %}<td>{{ dc.owner_badges(dc_owners[index]) }}</td>{% endif %}
+{% endmacro %}
+
+{# DataTables column definition of the owner column: hidden, searchable.
+   Rows added in the editor put other values into it: only badges count. #}
+{% macro owner_column_def() %}
+    {% if _owner_column() %}
+        {
+            targets: [8],
+            visible: false,
+            render: function (data) {
+                return (typeof data === 'string' && data.indexOf('dc-owner') !== -1) ? data : '';
+            }
+        },
+    {% endif %}
+{% endmacro %}
+
+{% macro scripts() %}
+    {% if dc_templates %}{{ dc.tooltip_script() }}{% endif %}
+    {% if _owner_column() %}
+        <script>
+            // Show the owner badges (hidden column 8) in the Comment cell
+            // (column 5) of every drawn row; a redraw of a row (edit, restore)
+            // gets them again
+            (function () {
+                var table = $('#tbl_records').DataTable();
+                function showOwners() {
+                    table.rows({page: 'current'}).every(function () {
+                        var owners = table.cell(this.index(), 8).render('display');
+                        var cell = table.cell(this.index(), 5).node();
+                        if (!owners || !cell || cell.querySelector('input')) return;
+                        var box = cell.querySelector('.dc-owners');
+                        if (!box) {
+                            box = document.createElement('div');
+                            box.className = 'dc-owners';
+                            cell.appendChild(box);
+                        }
+                        box.innerHTML = owners;
+                    });
+                }
+                table.on('draw.dt', showOwners);
+                showOwners();
+            })();
+        </script>
+    {% endif %}
+{% endmacro %}

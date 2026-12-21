@@ -66,10 +66,20 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   changes gets a comments-only REPLACE.
 
 ### Zone page (`routes/domain.py`, `domain.html`)
+- Upstream files have one-line hooks only: `**dc_zone_page_context(...)`
+  (`routes/domainconnect.py`) in the route, `dc_zone_*` macro calls
+  (`templates/dc_zone_macros.html`) in the page.
 - With template tracking on and any record owned by a template, a "Domain Connect
   templates" card above the record list lists the applied templates
   (`dc_apply_view.zone_templates`): provider and service names (ids on hover), host,
   group ids, number of records owned.
+- Each owned record shows its owner badges in its Comment cell (ids and instance id on
+  hover). They are kept in a hidden column 8 (after the hidden sorting column; the
+  record editor reads cells 0-7 by index) and copied into the Comment cell on every
+  table draw, so the editor never submits them as a comment. The header gets a cell
+  for the hidden sorting column, which upstream leaves out.
+- Hover texts are Bootstrap tooltips (in the page, so screenshots show them).
+- An IPv6 PTR record shown as an address (`pretty_ipv6_ptr`) gets no badge.
 - No remove action yet: the library has no public operation for it (see open points).
 
 ### Template editor
@@ -88,9 +98,11 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
 - Browser: `docker/browser-test/dc-ux/run.sh` (see "Browser checks" in `Agents.MD`) takes
   screenshots of the free editor cycle and of two SPFM applies on a zone with an SPF and a
   non-SPF TXT record at `@`; the first apply replaces the zone's MX, shown as a change.
-  Each preview is taken collapsed and fully expanded (`-preview-expanded`); the script
-  logs the text and title of an owner badge.
-- Last full run: unit + Domain Connect integration 355 passed; other integration + smoke
+  Each preview is taken collapsed and fully expanded (`-preview-expanded`), with hover
+  shots of a template and an owner badge (`-hover-*`); on the zone page also the badges
+  in the Comment cell, their hover and editing an owned record (the comment field stays
+  empty).
+- Last full run: unit + Domain Connect integration 356 passed; other integration + smoke
   133 passed (before the editor / preview / consent screen changes, which touch only
   Domain Connect code).
 
@@ -114,5 +126,7 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
 - Tracking needs a PowerDNS backend that stores comments (gmysql, gpgsql, gsqlite3); with
   another backend the setting must be switched off. A comment holds at most 65535 bytes in
   gmysql.
+- Upstream: the record editor writes its Cancel button into the hidden sorting column,
+  so editing a row shows only Save (also without Domain Connect).
 - Other PowerDNS API clients that write `comments: []` remove the ownership data; it is then
   treated as records without owner.

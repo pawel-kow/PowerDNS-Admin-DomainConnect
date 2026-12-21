@@ -26,6 +26,18 @@ async function shot(page, name) {
   console.log('screenshot', name);
 }
 
+// Hover an element and take the visible window with its tooltip
+async function hoverShot(page, locator, name) {
+  await locator.scrollIntoViewIfNeeded();
+  await locator.hover();
+  await page.locator('.tooltip.show').waitFor();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${OUT}/${name}.png` });
+  console.log('screenshot', name, '|', await page.locator('.tooltip.show').innerText());
+  await page.mouse.move(0, 0);
+  await page.locator('.tooltip.show').waitFor({ state: 'detached' });
+}
+
 async function setEditorText(page, text) {
   // Same effect as pasting the whole template into the editor
   await page.locator('#jsoneditor .cm-content').waitFor();
@@ -52,11 +64,11 @@ async function apply(page, provider, service, query, prefix, expectChanged) {
   }
   await page.waitForTimeout(500);
   await shot(page, `${prefix}-1-preview-expanded`);
-  // The ids of an owner are its badge's title (shown on hover)
-  const badge = page.locator('#tbl_dc_final_zone .dc-owners .badge[title*="/"]').first();
-  if (await badge.count()) {
-    console.log('owner badge', await badge.innerText(), '| title:', await badge.getAttribute('title'));
-  }
+  // Hover texts: the ids of a template and of a record owner
+  await hoverShot(page, page.locator('#dc_templates tbody td span[data-bs-toggle]').last(),
+                  `${prefix}-1-hover-template`);
+  const badge = page.locator('#tbl_dc_final_zone .dc-owner[data-bs-original-title*="/"], #tbl_dc_final_zone .dc-owner[title*="/"]').first();
+  if (await badge.count()) await hoverShot(page, badge, `${prefix}-1-hover-owner`);
   const finalize = page.locator('a[href*="apply-finalize"]').first();
   await finalize.click();
   await page.waitForURL(/apply-finalize/);
@@ -124,6 +136,24 @@ async function apply(page, provider, service, query, prefix, expectChanged) {
   await apply(page, 'newsletter.example', 'campaigns', '', 'apply2');
   await page.goto(`${BASE}/domain/${ZONE}`);
   await shot(page, 'zone-2-after-second');
+  await hoverShot(page, page.locator('#tbl_dc_zone_templates tbody td span[data-bs-toggle]').first(),
+                  'zone-2-hover-template');
+  // The shared SPF record: owned by several templates
+  const spf = page.locator('#tbl_records tr', { hasText: 'v=spf1' }).locator('.dc-owner').last();
+  // the owner badges are shown in the Comment cell
+  const cellIndex = await spf.evaluate(e => e.closest('td').cellIndex);
+  if (cellIndex !== 5) throw new Error(`owner badge in cell ${cellIndex}, not in Comment`);
+  // editing the record shows its comment only, not the badges (the upstream
+  // editor puts Cancel into the hidden column, so leave by reloading)
+  const spfRow = page.locator('#tbl_records tr', { hasText: 'v=spf1' });
+  await spfRow.locator('.button_edit').click();
+  const comment = await page.locator('#record_comment').inputValue();
+  if (comment !== '') throw new Error(`comment field holds "${comment}"`);
+  await shot(page, 'zone-2-editing-owned-record');
+  console.log('edit check: comment field empty');
+  await page.reload();
+  await page.waitForLoadState('networkidle');
+  await hoverShot(page, spf, 'zone-2-hover-owner');
 
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });

@@ -39,7 +39,7 @@ docker compose -f docker/docker-compose-test.yml up --build --abort-on-container
 python -W error::SyntaxWarning -m compileall -q powerdnsadmin tests    # checked by CI
 ```
 
-In the dev container, run single suites through the test stack: `docker compose -f docker/docker-compose-test.yml run --rm python-tests tests/unit` (paths after the service name replace the default of all suites). Rebuild the image (`... build -q python-tests`) after code changes, because the code is copied into it. Suites in the same compose project share one database, so run them one after another; two projects in parallel (`-p`) did not work. When Docker runs out of space, `docker builder prune -f` frees the build cache of these rebuilds. `compose run --rm` leaves the test stack's MySQL and PowerDNS running; the dev container has little memory (about 1.6 GB), so stop them (`docker compose -f docker/docker-compose-test.yml down -v`) before the browser checks, which start a second MySQL: otherwise the host swaps, page loads time out and container DNS lookups fail.
+In the dev container, run single suites through the test stack: `docker compose -f docker/docker-compose-test.yml run --rm python-tests tests/unit` (paths after the service name replace the default of all suites). Rebuild the image (`... build -q python-tests`) after code changes, because the code is copied into it. Suites in the same compose project share one database, so run them one after another; two projects in parallel (`-p`) did not work. When Docker runs out of space, `docker builder prune -f` frees the build cache of these rebuilds. `compose run --rm` leaves the test stack's MySQL and PowerDNS running; the dev container has little memory (about 1.6 GB), so stop them (`docker compose -f docker/docker-compose-test.yml down -v`) before the browser checks, which start a second MySQL: otherwise the host swaps, page loads time out and container DNS lookups fail. For the same reason `dc-ux/run.sh` starts MySQL with small buffers and keeps the Playwright install in `$TMPDIR/dc-ux/node`.
 
 ### Browser checks (Playwright)
 
@@ -63,6 +63,9 @@ The sandbox cannot connect to containers, so the browser runs in a container on 
 **Templates.** Pages use AdminLTE 4, Bootstrap 5 and Font Awesome 7, and set `page_title` and `breadcrumb_items` instead of rendering their own header. Shared JavaScript helpers (`showModal`, `hideModal`, `showErrorModal`, `initDataTable`, `applyChanges`) are in `static/custom/js`.
 
 ### Domain Connect flow
+
+**Keep upstream files nearly untouched.** This fork is synced with upstream PowerDNS-Admin, so Domain Connect code lives in its own modules (`routes/domainconnect.py`, `lib/dc_*.py`, `templates/dc_*.html`) and upstream files only get one-line hooks: an import plus a call (`routes/domain.py`: `**dc_zone_page_context(...)`; `models/record.py`: `split_dc_comment`, `take_dc_comments`, `add_dc_comments_to_payload`) or a macro call (`domain.html`: `dc_zone_*` from `dc_zone_macros.html`). Put new logic and markup behind such hooks rather than into upstream code, to keep merge conflicts unlikely.
+
 
 All routes are under `/dc`. Templates are JSON files in the folder named by the `dc_template_folder` setting (default `/app/DomainConnectTemplates`), not in the database. The editor also needs `template.schema` from that folder (part of the Domain-Connect/Templates repo).
 

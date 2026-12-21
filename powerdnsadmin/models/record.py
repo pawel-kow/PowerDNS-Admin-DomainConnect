@@ -8,7 +8,7 @@ from urllib.parse import quote_plus, urljoin
 from itertools import groupby
 
 from .. import utils
-from ..lib.dc_ownership import split_dc_comment, add_dc_comments_to_payload
+from ..lib.dc_ownership import split_dc_comment, take_dc_comments, add_dc_comments_to_payload
 from .base import db
 from .setting import Setting
 from .domain import Domain
@@ -275,17 +275,9 @@ class Record(object):
                     zone_has_comments = True
                     del comment['modified_at']
 
-        # Domain Connect comments are compared and written separately
-        # (see apply), keep them aside
-        self.current_dc_comments = {}
-        for r in current_rrsets:
-            dc_content = r.pop('_dc_comment', None)
-            if dc_content is not None:
-                zone_has_comments = True
-            self.current_dc_comments[(r['name'], r['type'])] = {
-                'dc': dc_content,
-                'comments': [c for c in r['comments'] if c.get('content')],
-            }
+        # Domain Connect comments are written separately (see apply)
+        self.current_dc_comments = take_dc_comments(current_rrsets)
+        zone_has_comments = zone_has_comments or any(c['dc'] for c in self.current_dc_comments.values())
 
         # List of rrsets to be added
         new_rrsets = {"rrsets": []}
@@ -366,10 +358,7 @@ class Record(object):
         Apply record changes to a zone. This function
         will make 1 call to the PDNS API to DELETE and
         REPLACE records (rrsets)
-
-        dc_comments: optional {(rrset name, type): content or None}, the
-        Domain Connect ownership comments to write (see lib/dc_ownership).
-        Rrsets not in it keep their comment, pruned to the records they keep.
+        dc_comments: Domain Connect comments to write (lib/dc_ownership.add_dc_comments_to_payload)
         """
         current_app.logger.debug(
             "submitted_records: {}".format(submitted_records))
@@ -380,12 +369,11 @@ class Record(object):
         # The history logic still needs *all* the deletes with full data to display a useful diff.
         # So create a "minified" copy for the api call, and return the original data back up
         api_payload = self.to_api_payload(new_rrsets['rrsets'], del_rrsets['rrsets'], zone_has_comments)
+        current_app.logger.debug(f"api payload: \n{utils.pretty_json(api_payload)}")
 
         # Submit the changes to PDNS API
         try:
-            add_dc_comments_to_payload(api_payload, getattr(self, 'current_dc_comments', {}),
-                                       dc_comments)
-            current_app.logger.debug(f"api payload: \n{utils.pretty_json(api_payload)}")
+            add_dc_comments_to_payload(api_payload, getattr(self, 'current_dc_comments', {}), dc_comments)
             if api_payload["rrsets"]:
                 result = self.apply_rrsets(domain_name, api_payload)
                 if 'error' in result.keys():

@@ -117,6 +117,20 @@ def dc_comment(content):
     return {'content': content, 'account': DC_COMMENT_ACCOUNT}
 
 
+def take_dc_comments(rrsets):
+    """Remove the Domain Connect comments (``_dc_comment``, see
+    split_dc_comment) from ``rrsets`` and return ``{(name, type): {'dc':
+    content or None, 'comments': [the rrset's non-empty comments]}}``, the
+    ``current`` argument of add_dc_comments_to_payload."""
+    current = {}
+    for r in rrsets:
+        current[(r['name'], r['type'])] = {
+            'dc': r.pop('_dc_comment', None),
+            'comments': [c for c in r['comments'] if c.get('content')],
+        }
+    return current
+
+
 def add_dc_comments_to_payload(payload, current, overrides=None):
     """Put the Domain Connect comments into an API PATCH payload.
 

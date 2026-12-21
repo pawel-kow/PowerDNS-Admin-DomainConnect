@@ -3,6 +3,7 @@ import json
 import pytest
 
 from powerdnsadmin.lib.dc_ownership import (
+    take_dc_comments,
     DC_COMMENT_ACCOUNT, add_dc_comments_to_payload, build_dc_comment,
     canonical_content, parse_dc_comment, prune_dc_comment, record_id,
     split_dc_comment, zone_ownership,
@@ -122,3 +123,16 @@ def test_add_dc_comments_to_payload_override_replaces_comment():
     add_dc_comments_to_payload(payload, current, {('a.example.org.', 'A'): 'new'})
     assert payload['rrsets'][0]['comments'] == [
         {'content': 'new', 'account': DC_COMMENT_ACCOUNT}]
+
+
+def test_take_dc_comments_moves_them_out_of_the_rrsets():
+    rrsets = [
+        {'name': 'a.example.', 'type': 'A', '_dc_comment': '{"v":1}',
+         'comments': [{'content': 'note', 'account': ''}, {'content': '', 'account': ''}]},
+        {'name': 'b.example.', 'type': 'TXT', 'comments': []},
+    ]
+    assert take_dc_comments(rrsets) == {
+        ('a.example.', 'A'): {'dc': '{"v":1}', 'comments': [{'content': 'note', 'account': ''}]},
+        ('b.example.', 'TXT'): {'dc': None, 'comments': []},
+    }
+    assert '_dc_comment' not in rrsets[0]

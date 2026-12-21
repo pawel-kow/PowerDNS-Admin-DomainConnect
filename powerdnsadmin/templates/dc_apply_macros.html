@@ -1,8 +1,25 @@
 {# Shared parts of the Domain Connect apply screens (dc_apply_step1/2.html). #}
 
-{% macro owners_cell(owners) -%}
-    <td class="dc-owners">{% for owner in owners %}<span class="badge text-bg-secondary me-1" title="{{ owner.title }}">{{ owner.text }}</span>{% endfor %}</td>
+{# Hover text: a Bootstrap tooltip (drawn in the page, see tooltip_script) #}
+{% macro hover(text) -%}
+    title="{{ text }}" data-bs-toggle="tooltip"
 {%- endmacro %}
+
+{% macro owner_badges(owners) -%}
+    {% for owner in owners %}<span class="badge text-bg-secondary me-1 dc-owner" {{ hover(owner.title) }}>{{ owner.text }}</span>{% endfor %}
+{%- endmacro %}
+
+{% macro owners_cell(owners) -%}
+    <td class="dc-owners">{{ owner_badges(owners) }}</td>
+{%- endmacro %}
+
+{# Bootstrap tooltips for every element with data-bs-toggle="tooltip", also
+   those drawn later (table pages) #}
+{% macro tooltip_script() %}
+    <script>
+        new bootstrap.Tooltip(document.body, {selector: '[data-bs-toggle="tooltip"]'});
+    </script>
+{% endmacro %}
 
 {% macro templates_section(templates) %}
     <div class="card card-outline card-primary shadow mb-3" id="dc_templates">
@@ -23,8 +40,8 @@
                     <tr class="dc-template-{{ t.operation }}">
                         <td><span class="badge text-bg-{{ css }}">{{ t.operation | capitalize }}</span>
                             {% if t.applied %}<span class="text-body-secondary small">(this template)</span>{% endif %}</td>
-                        <td title="{{ t.providerId }}">{{ t.providerName }}</td>
-                        <td title="{{ t.serviceId }}">{{ t.serviceName }}</td>
+                        <td><span {{ hover(t.providerId) }}>{{ t.providerName }}</span></td>
+                        <td><span {{ hover(t.serviceId) }}>{{ t.serviceName }}</span></td>
                         <td>{{ t.host or '@' }}</td>
                     </tr>
                 {% endfor %}

@@ -16,7 +16,8 @@ out="${1:-$work/shots}"
 project=dcux
 playwright_image=mcr.microsoft.com/playwright:v1.61.0-noble
 
-mkdir -p "$work/templates" "$out"
+mkdir -p "$work/templates" "$work/node" "$out"
+chmod 777 "$work/node"
 chmod 777 "$out"
 cp "$here"/templates/*.json "$work/templates/"
 if [ ! -f "$work/templates/template.schema" ]; then
@@ -39,6 +40,10 @@ services:
       - $docker_dir/browser-test:/opt/scenario:ro
     environment:
       DC_TRACK_TEMPLATES: "True"
+  mysql:
+    # small: the dev container has little memory (data is on a tmpfs)
+    command: ["--performance-schema=OFF", "--innodb-buffer-pool-size=16M",
+              "--innodb-log-buffer-size=1M", "--key-buffer-size=1M"]
 YAML
 
 compose() {
@@ -54,10 +59,11 @@ compose up -d --no-build --wait powerdns-admin
 compose exec -T -w /app -e PYTHONPATH=/app:/opt/venv/lib/python3.13/site-packages \
     powerdns-admin /usr/bin/python3.13 - < "$here/seed_zone.py"
 
+# playwright is installed once into $work/node and kept for later runs
 docker run --rm --network "${project}_browser-test" --ipc host \
-    -v "$here":/uxscript:ro -v "$out":/shots \
+    -v "$here":/uxscript:ro -v "$out":/shots -v "$work/node":/work \
     -e PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 -w /work "$playwright_image" \
-    sh -c 'npm init -y >/dev/null && npm install --silent --no-audit --no-fund playwright@1.61.0 \
+    sh -c '{ [ -d node_modules/playwright ] || { npm init -y >/dev/null && npm install --silent --no-audit --no-fund playwright@1.61.0; }; } \
            && cp /uxscript/ux.js . && node ux.js'
 
 echo "Screenshots in $out"

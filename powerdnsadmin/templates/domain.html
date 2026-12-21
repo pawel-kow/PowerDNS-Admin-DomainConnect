@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import 'dc_zone_macros.html' as dc_zone with context %}
 {% set page_title = 'Zone Records - ' ~ (domain.name | pretty_domain_name) %}
 {% block title %}<title>Zone Records - {{ domain.name | pretty_domain_name }} - {{ SITE_NAME }}</title>{% endblock %}
 
@@ -108,37 +109,7 @@
         <div class="container-fluid">
             <div class="row">
                 <div class="col-12">
-                    {% if dc_templates %}
-                        <div class="card card-outline card-primary shadow mb-3" id="dc-zone-templates">
-                            <div class="card-header">
-                                <h3 class="card-title">Domain Connect templates</h3>
-                            </div>
-                            <div class="card-body table-responsive">
-                                <table class="table table-bordered table-sm mb-0" id="tbl_dc_zone_templates">
-                                    <thead>
-                                    <tr>
-                                        <th>Provider</th>
-                                        <th>Service</th>
-                                        <th>Host</th>
-                                        <th>Groups</th>
-                                        <th>Records</th>
-                                    </tr>
-                                    </thead>
-                                    <tbody>
-                                    {% for t in dc_templates %}
-                                        <tr>
-                                            <td title="{{ t.providerId }}">{{ t.providerName }}</td>
-                                            <td title="{{ t.serviceId }}">{{ t.serviceName }}</td>
-                                            <td>{{ t.host or '@' }}</td>
-                                            <td>{{ t.groups | join(', ') }}</td>
-                                            <td>{{ t.records }}</td>
-                                        </tr>
-                                    {% endfor %}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    {% endif %}
+                    {{ dc_zone.templates_card() }}
                     <div class="card" id="zone-editor-card">
                         <div class="card-header">
                             <h3 class="card-title" id="zone-editor-heading" tabindex="-1">Zone Editor</h3>
@@ -196,6 +167,7 @@
                                     {% else %}
                                         <th>Invisible Sorting Column</th>
                                     {% endif %}
+                                    {{ dc_zone.owner_header() }}
                                 </tr>
                                 </thead>
                                 <tbody>
@@ -234,6 +206,7 @@
                                         {% endif %}
                                         <!-- hidden column that we can sort on -->
                                         <td>1</td>
+                                        {{ dc_zone.owner_cell(loop.index0) }}
                                     </tr>
                                 {% endfor %}
                                 </tbody>
@@ -298,6 +271,7 @@
             },
             "retrieve": true,
             "columnDefs": [
+                {{ dc_zone.owner_column_def() }}
                 {
                     type: 'natural',
                     targets: [0, 4]
@@ -642,6 +616,7 @@
             initializeRecordHelper();
         {% endif %}
     </script>
+    {{ dc_zone.scripts() }}
 {% endblock %}
 
 {% block modals %}
