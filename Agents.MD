@@ -37,6 +37,17 @@ docker compose -f docker/docker-compose-test.yml up --build --abort-on-container
 python -W error::SyntaxWarning -m compileall -q powerdnsadmin tests    # checked by CI
 ```
 
+In the dev container, run single suites through the test stack: `docker compose -f docker/docker-compose-test.yml run --rm python-tests tests/unit` (paths after the service name replace the default of all suites). Rebuild the image (`... build -q python-tests`) after code changes, because the code is copied into it. Suites in the same compose project share one database, so run them one after another; two projects in parallel (`-p`) did not work. When Docker runs out of space, `docker builder prune -f` frees the build cache of these rebuilds.
+
+### Browser checks (Playwright)
+
+The sandbox cannot connect to containers, so the browser runs in a container on the compose network: the official image `mcr.microsoft.com/playwright:v1.61.0-noble`, with the `playwright@1.61.0` npm package installed at run time (it must match the browser builds in the image; `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`). `docker/browser-test/dc-ux/run.sh [output-dir]` does all of it for the Domain Connect flows and takes screenshots:
+
+- app: the `python-tests` image, started with the browser-test startup scripts (`docker/browser-test`, mounted, run through `sh` as they are not executable in a checkout) in the `docker-compose-browser-test.yml` stack; it seeds the login `browser-admin` / `BrowserTest123!`;
+- Domain Connect templates from `dc-ux/templates`, plus `template.schema` from Domain-Connect/Templates (the editor needs it), mounted at `/app/DomainConnectTemplates`; settings such as `DC_TRACK_TEMPLATES` set as environment variables;
+- `seed_zone.py` creates `ux-example.org` through the PowerDNS API and syncs it with `Domain().update()`; run it with `/usr/bin/python3.13` and the venv on `PYTHONPATH` (`/opt/venv/bin/python` can fail to exec);
+- `ux.js` drives the free editor and two apply flows. Set the editor content with `window.editor.set({text})`; select-all and typing into the CodeMirror editor do not replace the text reliably.
+
 ## Architecture
 
 **PowerDNS is the source of truth for records.** The local database holds users, roles, accounts, API keys, settings, history and a synced list of zones (`Domain`), but no records. `Record` and `RecordEntry` are not tables. `Domain.update()` syncs the zone list from PowerDNS (also run by `update_zones.py` as a cron job). `Record.apply(domain, submitted_records)` takes the *complete desired zone*, diffs it against the live rrsets, and PATCHes deletes and then replaces, so any editable-type record missing from the input is deleted.

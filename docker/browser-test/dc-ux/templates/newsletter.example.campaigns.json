@@ -1,0 +1,12 @@
+{
+  "providerId": "newsletter.example",
+  "providerName": "Newsletter",
+  "serviceId": "campaigns",
+  "serviceName": "Email Campaigns",
+  "version": 1,
+  "description": "Lets Newsletter send campaigns for the domain",
+  "records": [
+    {"type": "SPFM", "host": "@", "spfRules": "include:_spf.newsletter.example"},
+    {"type": "CNAME", "host": "news", "pointsTo": "campaigns.newsletter.example", "ttl": 3600}
+  ]
+}
