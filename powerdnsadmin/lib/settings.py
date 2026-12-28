@@ -85,6 +85,7 @@ class AppSettings(object):
         'dc_provider_display_name': 'Example provider',
         'dc_template_folder': '/app/DomainConnectTemplates',
         'allow_user_manage_dc_templates': False,
+        'dc_track_templates': True,
         'dc_apply_state_hmac_key': '',
 
         # Local Authentication Settings
@@ -373,6 +374,7 @@ class AppSettings(object):
         'dc_provider_display_name': str,
         'dc_template_folder': str,
         'allow_user_manage_dc_templates': bool,
+        'dc_track_templates': bool,
         'dc_apply_state_hmac_key': str,
 
         'forward_records_allow_edit': dict,

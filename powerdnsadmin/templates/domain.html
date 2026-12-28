@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import 'dc_zone_macros.html' as dc_zone with context %}
 {% set page_title = 'Zone Records - ' ~ (domain.name | pretty_domain_name) %}
 {% block title %}<title>Zone Records - {{ domain.name | pretty_domain_name }} - {{ SITE_NAME }}</title>{% endblock %}
 
@@ -108,6 +109,7 @@
         <div class="container-fluid">
             <div class="row">
                 <div class="col-12">
+                    {{ dc_zone.templates_card() }}
                     <div class="card" id="zone-editor-card">
                         <div class="card-header">
                             <h3 class="card-title" id="zone-editor-heading" tabindex="-1">Zone Editor</h3>
@@ -165,6 +167,7 @@
                                     {% else %}
                                         <th>Invisible Sorting Column</th>
                                     {% endif %}
+                                    {{ dc_zone.owner_header() }}
                                 </tr>
                                 </thead>
                                 <tbody>
@@ -203,6 +206,7 @@
                                         {% endif %}
                                         <!-- hidden column that we can sort on -->
                                         <td>1</td>
+                                        {{ dc_zone.owner_cell(loop.index0) }}
                                     </tr>
                                 {% endfor %}
                                 </tbody>
@@ -267,6 +271,7 @@
             },
             "retrieve": true,
             "columnDefs": [
+                {{ dc_zone.owner_column_def() }}
                 {
                     type: 'natural',
                     targets: [0, 4]
@@ -611,6 +616,7 @@
             initializeRecordHelper();
         {% endif %}
     </script>
+    {{ dc_zone.scripts() }}
 {% endblock %}
 
 {% block modals %}

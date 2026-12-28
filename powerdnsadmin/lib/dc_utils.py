@@ -14,132 +14,296 @@ from ..models import (
 )
 
 from .utils import (
-    pretty_domain_name
+    pretty_domain_name, to_idna
 )
+from .dc_ownership import record_id, build_dc_comment
+from domainconnectzone import InvalidData
+from domainconnectzone.txtutil import parse_txt_data
 import json
+from collections import namedtuple
 import urllib.parse as urlparse
 from urllib.parse import urlencode, quote
 
 class DomainConnectApplyException(Exception):
     pass
 
+# Record types whose data is a domain name. PowerDNS returns it with a trailing
+# dot; the Domain Connect zone-record model holds it without one.
+_DC_NAME_DATA_TYPES = ('CNAME', 'NS', 'PTR')
+
+
 def convert_record_name_to_relative(domain_name, record):
     if record == domain_name:
         return "@"
-    elif record.endswith(domain_name):
+    elif record.endswith('.' + domain_name):
         return record[0:len(record) - len(domain_name) - 1]
     else:
         return record
 
 
-def transform_record_to_dc_format(domain, record):
+def _strip_dot(name):
+    return name[:-1] if name.endswith('.') and name != '.' else name
+
+
+def transform_record_to_dc_format(domain, record, ownership=None):
+    """Convert a RecordEntry to the zone-record model of domainconnectzone.v2.
+
+    TXT data becomes the decoded text (character-strings joined, no quotes or
+    escapes), domain names in data lose their trailing dot, and MX/SRV numbers
+    become ints. SRV records get ``service`` with and ``protocol`` without the
+    leading underscore. Each record gets the ``id`` of
+    :func:`dc_ownership.record_id`, and its ``_dc2`` from ``ownership``
+    (``{record id: _dc2}``) if it has an entry there.
+    """
     ret = {
         "type": record.type,
         "name": convert_record_name_to_relative(domain, record.name),
-        "ttl": record.ttl,
+        "ttl": int(record.ttl),
+        "id": record_id(record.name, record.type, record.data),
     }
-    if record.type in ['SRV']:
-        srvregex = re.search('([0-9]+)[ ]+([0-9]+)[ ]+([0-9]+)[ ]+([a-z][.a-z0-9]+)', record.data)
-        if srvregex is not None:
-            ret = {
-                **ret,
-                **{
-                    "priority": srvregex.group(1),
-                    "weight": srvregex.group(2),
-                    "port": srvregex.group(3),
-                    "data": srvregex.group(4),
-                }
-            }
-        srvhostregex = re.search("(_([a-z][a-z0-9]*))[.](_([a-z][a-z0-9]*))([.]([a-z][a-z0-9.]*))?", record.name)
-        if srvhostregex is not None:
-            ret = {
-                **ret,
-                **{
-                    "name": convert_record_name_to_relative(domain, 
-                        srvhostregex.group(6) if srvhostregex.group(6) is not None 
-                        else domain),
-                    "service": srvhostregex.group(2),
-                    "protocol": srvhostregex.group(4).upper()
-                }
-            }
-    elif record.type in ['MX']:
-        mxregex = re.search('([0-9]+)[ ]+([a-z][.a-z0-9]+)', record.data)
-        if mxregex is None:
-            ret["data"] = record.data
+    if ownership and ret["id"] in ownership:
+        ret["_dc2"] = ownership[ret["id"]]
+    if record.type == 'SRV':
+        fields = record.data.split()
+        srvhostregex = re.match(r'(_[^.]+)\.(_[^.]+)(?:\.(.+))?$', ret["name"]) \
+            if ret["name"] != '@' else None
+        if len(fields) == 4 and all(f.isdigit() for f in fields[:3]) and srvhostregex:
+            ret["priority"] = int(fields[0])
+            ret["weight"] = int(fields[1])
+            ret["port"] = int(fields[2])
+            ret["data"] = _strip_dot(fields[3])
+            ret["service"] = srvhostregex.group(1).lower()
+            ret["protocol"] = srvhostregex.group(2)[1:].lower()
+            ret["name"] = srvhostregex.group(3) or "@"
         else:
-            ret["priority"] = mxregex.group(1)
-            ret["data"] = mxregex.group(2)
+            ret["data"] = record.data
+    elif record.type == 'MX':
+        fields = record.data.split()
+        if len(fields) == 2 and fields[0].isdigit():
+            ret["priority"] = int(fields[0])
+            ret["data"] = _strip_dot(fields[1])
+        else:
+            ret["data"] = record.data
+    elif record.type == 'TXT':
+        try:
+            ret["data"] = parse_txt_data(record.data)
+        except InvalidData:
+            ret["data"] = record.data
     elif record.type in ['TYPE65301', 'TYPE65302']:
-        ret['type'] = f"REDIR{record.type[7:]}"
+        ret["type"] = f"REDIR{record.type[6:]}"
+        ret["data"] = record.data
+    elif record.type in _DC_NAME_DATA_TYPES:
+        ret["data"] = _strip_dot(record.data)
     else:
         ret["data"] = record.data
-    #TODO: convert comments to _dc dict entries
     return ret
 
 
-def transform_records_to_dc_format(domain_name, records):
-    return [transform_record_to_dc_format(domain_name, x) for x in records]
+def transform_records_to_dc_format(domain_name, records, ownership=None):
+    return [transform_record_to_dc_format(domain_name, x, ownership) for x in records]
+
+
+def encode_txt_data(text):
+    """Encode TXT text as DNS presentation format for PowerDNS.
+
+    The text is split into character-strings of at most 255 octets, each
+    quoted; quotes, backslashes and octets outside printable ASCII are escaped.
+    """
+    octets = text.encode('utf-8')
+    chunks = [octets[i:i + 255] for i in range(0, len(octets), 255)] or [b'']
+    strings = []
+    for chunk in chunks:
+        out = []
+        for b in chunk:
+            if b in (0x22, 0x5c):
+                out.append('\\' + chr(b))
+            elif 0x20 <= b < 0x7f:
+                out.append(chr(b))
+            else:
+                out.append(f'\\{b:03d}')
+        strings.append('"' + ''.join(out) + '"')
+    return ' '.join(strings)
+
+
+def _is_apex(name):
+    return name in (None, '', '@')
 
 
 def transform_record_to_pdns_format(domain_name, record, fqdn=False):
+    name = record.get("name")
+    if record["type"] == 'SRV':
+        name = f'{record["service"].lower()}._{record["protocol"].lstrip("_").lower()}' + \
+               ('' if _is_apex(name) else f'.{name}')
+    if fqdn:
+        name = f"{domain_name}." if _is_apex(name) else \
+            (name if name.endswith(".") else f'{name}.{domain_name}.')
+    elif _is_apex(name):
+        name = "@"
     ret = {
         "type": record["type"],
-        "name": (f"{domain_name}." if record["name"] == "@" or record["name"] == "" else 
-             (record["name"] if record["name"].endswith(".") else f'{record["name"]}.{domain_name}.')) \
-                 if fqdn else record["name"],
+        "name": name,
         "ttl": record["ttl"] if "ttl" in record else 60
     }
     if record['type'] in ['REDIR301', 'REDIR302']:
         ret['type'] = f'TYPE65{record["type"][5:]}'
-    if record["type"] in ['SRV']:
-        ret["data"] = f'{record["priority"]} {record["weight"]} {record["port"]} {record["data"]}'
-        ret["name"] = f'_{record["service"].lstrip("_")}._{record["protocol"].lstrip("_").lower()}' + \
-                      (f'.{record["name"]}' if record["name"] != '@' else '')
-    elif record["type"] in ['MX']:
-        ret["data"] = f'{record["priority"]} {record["data"]}'
-    else:   
-        ret["data"] = record["data"]
-    if record["type"] in ['TXT'] \
-        and not record["data"].startswith('"') \
-        and not record["data"].endswith('"'):
-        ret["data"] = f'"{record["data"]}"'
+    if record["type"] == 'SRV':
+        ret["data"] = f'{record["priority"]} {record["weight"]} {record["port"]} ' \
+                      f'{to_idna(record["data"], "encode")}'
+    elif record["type"] == 'MX':
+        ret["data"] = f'{record["priority"]} {to_idna(record["data"], "encode")}'
+    elif record["type"] == 'TXT':
+        ret["data"] = encode_txt_data(record["data"])
+    elif record["type"] in _DC_NAME_DATA_TYPES:
+        ret["data"] = to_idna(record["data"], "encode")
+    else:
+        ret["data"] = record.get("data", "")
     return ret
 
 
 def transform_records_to_pdns_format(domain_name, records, fqdn=False):
-    ret = [transform_record_to_pdns_format(domain_name, x, fqdn) for x in records]
-    todelete = []
-    for i in range(0, len(ret)-1):
-        for j in range(i+1, len(ret)-1):
-            if ret[i] is not ret[j] and ret[i] == ret[j]:
-                todelete += [ret[j]]
-    for todel in todelete:
-        current_app.logger.debug(f'Removing duplicate RR: {todel}')
-        ret.remove(todel)
+    ret = []
+    for record in (transform_record_to_pdns_format(domain_name, x, fqdn) for x in records):
+        if record in ret:
+            current_app.logger.debug(f'Removing duplicate RR: {record}')
+        else:
+            ret.append(record)
     return ret
 
 
+DcChanges = namedtuple('DcChanges', 'created deleted changed final')
+
+
+def _record_content(record):
+    return {k: v for k, v in record.items() if not k.startswith('_') and k != 'id'}
+
+
+def apply_result_changes(result):
+    """Turn a domainconnectzone.v2 ApplyResult into :class:`DcChanges`
+    (records to add, to delete, ``(before, after)`` changes, final zone), as
+    the library reports them. Changes of the ownership metadata only
+    (``_dc2``) are left out, as they do not change the record."""
+    changed = [(before, after) for before, after in result.changed
+               if _record_content(before) != _record_content(after)]
+    return DcChanges(list(result.created), list(result.deleted), changed, result.final)
+
+
+def apply_result_to_lists(result):
+    """Turn a domainconnectzone.v2 ApplyResult into the lists
+    (records to add, records to delete, final zone): each change contributes
+    its *after* record to the additions and its *before* record to the
+    deletions."""
+    changes = apply_result_changes(result)
+    return (
+        changes.created + [after for _, after in changes.changed],
+        changes.deleted + [before for before, _ in changes.changed],
+        changes.final,
+    )
+
+
+def apply_result_to_pdns_format(domain_name, result):
+    """Convert an ApplyResult into :class:`DcChanges` of PowerDNS-format
+    records; ``changed`` holds ``(before, after)`` pairs."""
+    changes = apply_result_changes(result)
+
+    def pdns(records):
+        return transform_records_to_pdns_format(domain_name, records)
+
+    return DcChanges(
+        pdns(changes.created),
+        pdns(changes.deleted),
+        [(transform_record_to_pdns_format(domain_name, before),
+          transform_record_to_pdns_format(domain_name, after))
+         for before, after in changes.changed],
+        pdns(changes.final),
+    )
+
+
+def strip_query_param(query_string, name):
+    """Remove every ``name=...`` parameter from a raw query string, keeping the
+    rest exactly as received (no reordering, decoding or re-encoding)."""
+    return '&'.join(p for p in query_string.split('&')
+                    if p and p != name and not p.startswith(name + '='))
+
+
+def _submitted_record(domain_name, record):
+    """A record in the format of Record.apply, from a PowerDNS-format record."""
+    return {
+        "record_name": record["name"],
+        "record_type": record["type"],
+        "record_status": "Active",
+        "record_ttl": f'{record["ttl"]}',
+        "record_data": record["data"]
+    }
+
+
+def _rrset_key_and_id(record, domain_name, dc_record):
+    """The rrset (name, type) and the record id of a record of the zone-record
+    model, as Record.apply writes it (``record``: a Record)."""
+    pdns_record = transform_record_to_pdns_format(domain_name, dc_record)
+    rrset = record.build_rrsets(domain_name, [_submitted_record(domain_name, pdns_record)])[0]
+    return (rrset['name'], rrset['type']), \
+        record_id(rrset['name'], rrset['type'], rrset['records'][0]['content'])
+
+
+def dc_comments_for_zone(domain_name, final_records):
+    """Return the Domain Connect comments of a zone, ``{(rrset name, type):
+    content or None}``, from the final records of an apply (zone-record
+    model, with ``_dc2``). Every rrset of the zone has an entry, None if none
+    of its records has ownership entries."""
+    record = Record()
+    ownership = {}
+    for dc_record in final_records:
+        key, rr_id = _rrset_key_and_id(record, domain_name, dc_record)
+        ownership.setdefault(key, {})[rr_id] = dc_record.get('_dc2')
+    return {key: build_dc_comment(records) for key, records in ownership.items()}
+
+
+def dc_records_to_save(domain_name, final_records, submitted):
+    """The records for Record.apply of a zone edited by hand, after the
+    library's edit (``final_records``, zone-record model).
+
+    ``submitted`` maps the record ids of the records the editor submitted to
+    them. A final record the editor submitted is saved as submitted (TTL,
+    status and comment included). Any other final record was changed by the
+    library (e.g. an SPF record recomputed without a removed template's
+    rules): it is saved with its new data and the TTL, status and comment of
+    the submitted record it was before (by its client id), if any.
+    """
+    record = Record()
+    records = []
+    for dc_record in final_records:
+        _, rr_id = _rrset_key_and_id(record, domain_name, dc_record)
+        if rr_id in submitted:
+            records.append(submitted[rr_id])
+            continue
+        new = _submitted_record(domain_name, transform_record_to_pdns_format(domain_name, dc_record))
+        before = submitted.get(dc_record.get('id'))
+        if before:
+            new.update({k: before[k] for k in ('record_ttl', 'record_status', 'record_comment')
+                        if k in before})
+        records.append(new)
+    return records
+
+
 def apply_dc_template_to_zone(domain_name, dc_output, provider_id,
-    service_id, host, username, domain_id):
+    service_id, host, username, domain_id, dc_comments=None, remove=False):
+    """Save the final zone of a template apply (``remove``: of a template
+    removal) with Record.apply, and log it in the history."""
+    if remove:
+        action = (f'Remove Domain Connect template {provider_id}/{service_id} '
+                  f'from domain {pretty_domain_name(domain_name)} and host {host}')
+    else:
+        action = (f'Apply Domain Connect template {provider_id}/{service_id} '
+                  f'to domain {pretty_domain_name(domain_name)} and host {host}')
     try:
         r = Record()
-        submitted_record = [
-            {
-                "record_name": x["name"],
-                "record_type": x["type"],
-                "record_status": "Active",
-                "record_ttl": f'{x["ttl"]}',
-                "record_data": x["data"]
-            } for x in dc_output[2]
-        ]
+        submitted_record = [_submitted_record(domain_name, x) for x in dc_output.final]
         current_app.logger.debug(f'RRs to save: {submitted_record}')
 
-        result = r.apply(domain_name, submitted_record)
+        result = r.apply(domain_name, submitted_record, dc_comments=dc_comments)
         if result['status'] == 'ok':
             history = History(
-                msg=f'Apply Domain Connect template {provider_id}'
-                    f'/{service_id} to domain {pretty_domain_name(domain_name)}'
-                    f'and host {host}',
+                msg=action,
                 detail = json.dumps({
                         'domain': domain_name,
                         'add_rrsets': result['data'][0]['rrsets'],
@@ -150,9 +314,7 @@ def apply_dc_template_to_zone(domain_name, dc_output, provider_id,
             history.add()
         else:
             history = History(
-                msg=f'Failed to apply Domain Connect template {provider_id}'
-                    f'/{service_id} to domain {pretty_domain_name(domain_name)}'
-                    f'and host {host}',
+                msg=f'Failed: {action}',
                 detail = json.dumps({
                         'domain': domain_name,
                         'msg': result['msg'],
