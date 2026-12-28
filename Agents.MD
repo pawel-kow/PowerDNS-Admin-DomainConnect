@@ -8,7 +8,7 @@ A fork of PowerDNS-Admin (Flask web UI for PowerDNS) that adds [Domain Connect](
 
 Upstream is merged into the fork (last: release 2026.08.1), so keep edits to upstream files small. Other fork changes in upstream files: the `dc_*` settings, the `js_jsoneditor` bundle, sponsor includes, the sidebar entry, returning to the requested URL after login (`session['next']`), and the Templates clone in `docker/common/Dockerfile.app`.
 
-`.plan/` holds working notes of a branch (implementation state, open points), checked in while the work is in progress. Keep them current; remove the folder before merging. The `Plan folder` workflow fails a pull request while it has files.
+`.plan/` holds working notes of a branch (implementation state, open points), checked in while the work is in progress. Keep them current; remove the folder before merging. The `Plan folder` workflow fails a pull request that is ready for review while the folder has files (draft pull requests are skipped).
 
 ## Commands
 

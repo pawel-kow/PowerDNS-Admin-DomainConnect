@@ -3,7 +3,8 @@ name: Plan folder
 
 # .plan/ holds working notes for a branch (implementation state, open
 # points). They are checked in while the work is in progress, but must be
-# removed before the pull request is merged.
+# removed before the pull request is merged. Draft pull requests are skipped;
+# the check runs when one is marked ready for review.
 
 on:
   pull_request:
@@ -15,6 +16,7 @@ permissions:
 jobs:
   plan-folder-empty:
     name: No files in .plan
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
