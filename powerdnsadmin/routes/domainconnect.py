@@ -231,7 +231,9 @@ def dc_template_discovery(provider_id, service_id):
 @login_required
 def dc_sync_ux_apply(provider_id, service_id):
     domain_name = request.args.get('domain')
-    host = request.args.get('host')
+    # no host parameter: the domain itself, '' for the library (None would not
+    # match the template's previous instance on a re-apply)
+    host = request.args.get('host') or ''
     params = dict(request.args)
     # params['fqdn'] = domain_name if host is None else f"{host}.{domain_name}"
     current_app.logger.debug(f"Apply args: {params}")
@@ -461,7 +463,7 @@ def load_dc_template(provider_id, service_id):
 @login_required
 def dc_sync_ux_apply_finalize(provider_id, service_id):
     domain_name = request.args.get('domain')
-    host = request.args.get('host')
+    host = request.args.get('host') or ''
     csrf = request.args.get('_csrf')
     current_app.logger.debug(f"csrf: {csrf}")
     params = dict(request.args)

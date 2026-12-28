@@ -273,6 +273,8 @@ def test_apply_tracks_template_ownership_in_comments(app, client,
     assert list(ownership) == [record_id(f'{ZONE}.', 'A', '192.0.2.9')]
     entries = ownership[record_id(f'{ZONE}.', 'A', '192.0.2.9')]
     assert [(e['providerId'], e['serviceId']) for e in entries] == [(PROVIDER, SERVICE)]
+    # and keeps the template instance (the library keeps its id on a re-apply)
+    assert entries[0]['id'] == instance
 
     # The ownership comment is not shown as a record comment
     page = client.get(f'/domain/{ZONE}')

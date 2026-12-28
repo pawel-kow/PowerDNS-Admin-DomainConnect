@@ -6,11 +6,11 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
 ## Implemented
 
 ### Library
-- `domainconnectzone` pinned to commit `192febb` of
-  `Domain-Connect/DomainConnectApplyZone`, the head of the unmerged PR #144 (template
-  removal and record editing: `remove_template`, `edit_records`, `EditResult`), built on
-  `7653ca4` of branch `spec/sync-to-draft-ietf-dconn-domainconnect-05-editorial`
-  (version 5.0.0, no tag yet).
+- `domainconnectzone==5.0.0` from PyPI (release tag `v5.0.0` of
+  `Domain-Connect/DomainConnectApplyZone`): draft-05 v2 API, with template removal and
+  record editing (`remove_template`, `edit_records`, `EditResult`; PR #144).
+- It requires `dnspython>=2.9.2`: the upstream pin in `requirements.txt` is raised from
+  2.8.0 to 2.9.2 (one line; take upstream's pin again once it is at least 2.9.2).
 - All code uses `domainconnectzone.v2` (`DomainConnect`, `DomainConnectTemplates`);
   exceptions still come from `domainconnectzone`.
 
@@ -40,8 +40,13 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   in the `_dc_instance` parameter of the Apply link; both screens call `apply_template`
   with it as `unique_id`, so finalize applies what was shown. Finalize takes it only if
   it is a uuid not used in the zone yet. `_dc_instance` and `_csrf` are removed from the
-  query string before the signature check. On a group re-apply the library keeps the
-  previous instance id instead.
+  query string before the signature check. On a re-apply (group or full, not
+  multiInstance) the library keeps the previous instance id instead (5.0.0, #141).
+  An apply link without `host` is applied with host `''` (the domain itself): with
+  `None` the library stores `host: null` and finds no previous instance on a re-apply,
+  so the id changed. Entries written before with `host: null` are not matched by a
+  re-apply with `''` (the template's records are still replaced by its conflict rules,
+  and the removal treats both as the domain).
 - Changes reported by the library are shown as they are; there is no own pairing logic.
   Changes of the ownership metadata only are not shown.
 
@@ -117,7 +122,8 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
 - Unit: `test_dc_utils.py`, `test_dc_apply_view.py` (also `zone_templates`),
   `test_dc_record_edit.py` (editor hook, records to save),
   `test_dc_instance_id.py`, `test_dc_ownership.py`, `test_record.py`, `test_settings.py`.
-- Integration (`test_domainconnect.py`): apply, tracking on and off, re-apply, changed
+- Integration (`test_domainconnect.py`): apply, tracking on and off, re-apply (keeps the
+  instance id), changed
   records in the preview, consent screen layout and identical zone table on both screens, template list on
   the zone page (shown with tracking, not without), template removal (confirmation,
   CSRF, finalize, history, not-applied template), editor edits (unowned record: no
@@ -133,19 +139,16 @@ before the PR is merged; the `Plan folder` workflow fails while it has files.
   empty, Cancel shown and used), removing a template (`remove-*`, `zone-3-after-remove`)
   and deleting a template's MX by hand with the dialog (`edit-1-*`) and the cascade
   (`edit-2-after-cascade`).
-- Last full run: unit + Domain Connect integration 367 passed; other integration + smoke
-  133 passed.
+- Last full run (domainconnectzone 5.0.0, dnspython 2.9.2): unit + smoke + integration
+  500 passed.
 
 ## Open points
-- Replace the commit pin by a release tag once the library publishes one; PR #144 is
-  not merged yet, re-pin to its merge commit.
 - Upstream (DomainConnectApplyZone), to raise there rather than work around here:
-  - template removal and the record cascade: available in PR #144 and used here;
+  - `apply_template` treats host `None` differently from `''` when it looks for the
+    previous instance (`remove_template` treats both as the domain itself); the app
+    passes `''`;
   - an SPF record rebuilt by a removal is reported as delete + create, not as a change
     (the edit dialog lists both);
-  - keep the instance id on a multi-aware re-apply without `groupId` (issue text drafted,
-    not yet filed: no access from this session). The app could do it itself by passing
-    the previous instance id as `unique_id`; decided against for now;
   - SPF change pairing: when an SPFM template adds another TXT record at the same name,
     the merged SPF record is reported as delete + create instead of a change (pairing rule
     3 sees two created TXT records). Seen in the first apply of the browser flow.
