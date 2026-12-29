@@ -1,0 +1,122 @@
+---
+name: Domain Connect image
+
+# Production image of the Domain Connect edition, pushed to the GitHub
+# Container Registry of this repository. Upstream's build-and-publish.yml
+# only runs in the upstream repository and is left untouched.
+#
+# Release tag v1.0.0+pda.2026.08.1 -> image tags 1.0.0-pda.2026.08.1, 1.0.0,
+# 1.0 and latest (Docker tags cannot contain '+'). Pushes to master -> edge.
+# Every build also gets sha-<commit>.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    tags:
+      - 'v*\+pda.*'
+    paths-ignore:
+      - .github/**
+      - .plan/**
+      - deploy/**
+      - docker/test/**
+      - docker/browser-test/**
+      - docs/**
+      - tests/**
+      - '**.md'
+      - LICENSE
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dc-docker-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  image:
+    name: Build and push image
+    if: github.repository != 'PowerDNS-Admin/PowerDNS-Admin'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          # all tags: the release check compares with earlier releases
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the release tag
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 .github/scripts/validate-dc-release.py tag "${TAG}"
+
+      - name: Image name and versions
+        id: v
+        env:
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          if [ "$REF_TYPE" = tag ]; then
+            release="${TAG#v}"                       # 1.0.0+pda.2026.08.1
+            dc="${release%%+*}"                      # 1.0.0
+            {
+              echo "release=${release}"
+              echo "docker=${release/+/-}"           # 1.0.0-pda.2026.08.1
+              echo "dc=${dc}"
+              echo "minor=${dc%.*}"                  # 1.0
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.v.outputs.image }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ steps.v.outputs.docker }},enable=${{ github.ref_type == 'tag' }}
+            type=raw,value=${{ steps.v.outputs.dc }},enable=${{ github.ref_type == 'tag' }}
+            type=raw,value=${{ steps.v.outputs.minor }},enable=${{ github.ref_type == 'tag' }}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
+            type=raw,value=edge,enable=${{ github.ref == 'refs/heads/master' }}
+            type=sha,format=long
+          labels: |
+            org.opencontainers.image.title=PowerDNS-Admin Domain Connect edition
+            org.opencontainers.image.version=${{ steps.v.outputs.release || github.sha }}
+
+      - name: QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to the GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          platforms: linux/amd64,linux/arm64
+          context: ./
+          file: ./docker/common/Dockerfile.app
+          build-args: |
+            DOCKER_SCENARIO=production
+            INSTALL_TEST_DEPENDENCIES=0
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=dc-image
+          cache-to: type=gha,scope=dc-image,mode=max
