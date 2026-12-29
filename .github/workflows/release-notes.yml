@@ -16,6 +16,7 @@ concurrency:
 jobs:
   update-release-notes:
     name: Build release notes
+    if: github.repository == 'PowerDNS-Admin/PowerDNS-Admin'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

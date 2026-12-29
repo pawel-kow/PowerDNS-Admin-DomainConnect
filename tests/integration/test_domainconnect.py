@@ -566,6 +566,11 @@ def test_editor_removal_of_a_template_record_removing_the_template(app, client,
     assert not any(r['dc'] for r in live.values())
 
 
+def _release_version(app):
+    from powerdnsadmin.lib.dc_version import read_release_version
+    return read_release_version(app.root_path)
+
+
 def test_free_editor_footer_shows_the_library_and_editor_versions(app, client,
                                                                   template_folder):
     from importlib.metadata import version
@@ -573,4 +578,13 @@ def test_free_editor_footer_shows_the_library_and_editor_versions(app, client,
     footer = body.split('id="dc-versions"', 1)[1].split('</div>', 1)[0]
     assert ' '.join(footer.split()).endswith(
         f'domainconnectzone</a> {version("domainconnectzone")} &middot; '
-        f'Editor release {app.config["APP_VERSION"]}')
+        f'Editor release {_release_version(app)}')
+
+
+def test_footer_shows_the_domain_connect_edition_release(app, client, template_folder):
+    login(app, client)
+    body = client.get('/dc/admin/templates').get_data(as_text=True)
+    footer = body.split('<footer class="app-footer">', 1)[1].split('</footer>', 1)[0]
+    assert f'Version {app.config["APP_VERSION"]}' in footer
+    assert f'Domain Connect edition {_release_version(app)}' in footer
+    assert _release_version(app).endswith(f'+pda.{app.config["APP_VERSION"]}')

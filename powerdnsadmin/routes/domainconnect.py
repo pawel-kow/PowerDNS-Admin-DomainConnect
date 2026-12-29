@@ -22,6 +22,7 @@ from ..lib.domainconnect_schema import (
 from ..lib.dc_utils import *
 from ..lib.dc_ownership import record_id, zone_ownership
 from ..lib.dc_apply_view import apply_view, owner_badges, zone_templates
+from ..lib.dc_version import read_release_version
 
 from ..lib.errors import (
     StructuredException,
@@ -149,6 +150,23 @@ DC_LIBRARY_VERSION = _library_version()
 @dc_api_bp.context_processor
 def inject_dc_library_version():
     return {'DC_LIBRARY_VERSION': DC_LIBRARY_VERSION}
+
+
+_release_version = {}
+
+
+@dc_api_bp.app_context_processor
+def inject_dc_release_version():
+    """The release version of the Domain Connect edition
+    (``lib/dc_version.py``, e.g. ``1.0.0+pda.2026.08.1``) for every page:
+    footers of base.html and base_open.html. None if it cannot be read."""
+    if 'value' not in _release_version:
+        try:
+            _release_version['value'] = read_release_version(current_app.root_path)
+        except (RuntimeError, ValueError) as e:
+            current_app.logger.warning(f'Cannot read the Domain Connect release version: {e}')
+            _release_version['value'] = None
+    return {'DC_RELEASE_VERSION': _release_version['value']}
 
 redir_template_records = [
    {'type': 'A', 'pointsTo': '127.0.0.1', 'ttl': 600},

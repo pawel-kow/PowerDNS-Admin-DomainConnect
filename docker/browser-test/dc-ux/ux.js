@@ -88,6 +88,10 @@ async function apply(page, provider, service, query, prefix, expectChanged) {
   await page.goto(`${BASE}/dc/free/templateedit`);
   await page.locator('#jsoneditor .cm-content').waitFor();
   await shot(page, 'editor-1-default');
+  // the footer names the Domain Connect library and the editor release
+  const versions = page.locator('#dc-versions');
+  console.log('editor footer:', (await versions.innerText()).replace(/\s+/g, ' '));
+  await page.locator('footer').screenshot({ path: `${OUT}/editor-0-footer.png` });
 
   await setEditorText(page, JSON.stringify(TEMPLATE, null, 2));
   await shot(page, 'editor-2-edited');
@@ -129,6 +133,8 @@ async function apply(page, provider, service, query, prefix, expectChanged) {
 
   await page.goto(`${BASE}/domain/${ZONE}`);
   await shot(page, 'zone-0-before');
+  console.log('app footer:', (await page.locator('footer.app-footer').innerText()).replace(/\s+/g, ' '));
+  await page.locator('footer.app-footer').screenshot({ path: `${OUT}/zone-0-footer.png` });
   // The zone's MX is replaced by the template's: shown as a changed record
   await apply(page, 'mailservice.example', 'mail', '&token=abc123', 'apply1', 'mx1.mailservice.example');
   await page.goto(`${BASE}/domain/${ZONE}`);
