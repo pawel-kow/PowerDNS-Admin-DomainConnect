@@ -1,6 +1,7 @@
 import copy
 import json
 from functools import wraps
+from importlib.metadata import PackageNotFoundError, version
 from json import JSONDecodeError
 from urllib.parse import urljoin
 from base64 import b64encode
@@ -131,6 +132,23 @@ DEFAULT_TEMPLATE = {
 dc_api_bp = Blueprint('domainconnect', __name__, url_prefix='/dc')
 
 dc_settings_schema = DomainConnectSettingsSchema()
+
+
+def _library_version():
+    try:
+        return version('domainconnectzone')
+    except PackageNotFoundError:
+        return None
+
+
+# Version of the installed Domain Connect library, shown in the footer of the
+# online editor (base_open.html)
+DC_LIBRARY_VERSION = _library_version()
+
+
+@dc_api_bp.context_processor
+def inject_dc_library_version():
+    return {'DC_LIBRARY_VERSION': DC_LIBRARY_VERSION}
 
 redir_template_records = [
    {'type': 'A', 'pointsTo': '127.0.0.1', 'ttl': 600},

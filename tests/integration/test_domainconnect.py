@@ -564,3 +564,13 @@ def test_editor_removal_of_a_template_record_removing_the_template(app, client,
     assert live[(f'www.{ZONE}.', 'A')]['records'] == ['192.0.2.50']
     assert live[(f'{ZONE}.', 'NS')]['records'] == ['ns1.example.org.']
     assert not any(r['dc'] for r in live.values())
+
+
+def test_free_editor_footer_shows_the_library_and_editor_versions(app, client,
+                                                                  template_folder):
+    from importlib.metadata import version
+    body = client.get(FREE_EDITOR_URL).get_data(as_text=True)
+    footer = body.split('id="dc-versions"', 1)[1].split('</div>', 1)[0]
+    assert ' '.join(footer.split()).endswith(
+        f'domainconnectzone</a> {version("domainconnectzone")} &middot; '
+        f'Editor release {app.config["APP_VERSION"]}')

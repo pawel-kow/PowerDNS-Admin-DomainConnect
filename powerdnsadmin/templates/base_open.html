@@ -44,6 +44,11 @@
     <footer class="text-center mt-4">
         {% include 'includes/sponsored_by.html' %}
         <div class="mt-2">{% include 'includes/sponsor_button.html' %}</div>
+        <div class="mt-2 small text-body-secondary" id="dc-versions">
+            Domain Connect library
+            <a href="https://github.com/Domain-Connect/DomainConnectApplyZone">domainconnectzone</a>
+            {{ DC_LIBRARY_VERSION or 'unknown' }} &middot; Editor release {{ APP_VERSION }}
+        </div>
     </footer>
 </div>
 <script type="text/javascript">
