@@ -7,10 +7,16 @@ name: Domain Connect image
 #
 # Release tag v1.0.0+pda.2026.08.1 -> image tags 1.0.0-pda.2026.08.1, 1.0.0,
 # 1.0 and latest (Docker tags cannot contain '+'). Pushes to master -> edge.
-# Every build also gets sha-<commit>.
+# Every build also gets sha-<commit>. A manual run with a release tag as
+# input builds that release with this workflow, also for tags made before it.
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build (e.g. v1.0.0+pda.2026.08.1); empty: the selected branch'
+        required: false
+        default: ''
   push:
     branches:
       - master
@@ -31,8 +37,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: dc-docker-image-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: dc-docker-image-${{ inputs.tag || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && !inputs.tag }}
 
 jobs:
   image:
@@ -43,6 +49,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      # the release tag being built, empty for a branch build
+      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
 
     steps:
       - name: Checkout
@@ -50,23 +59,20 @@ jobs:
         with:
           # all tags: the release check compares with earlier releases
           fetch-depth: 0
+          ref: ${{ inputs.tag || '' }}
           persist-credentials: false
 
       - name: Check the release tag
-        if: github.ref_type == 'tag'
-        env:
-          TAG: ${{ github.ref_name }}
-        run: python3 .github/scripts/validate-dc-release.py tag "${TAG}"
+        if: env.RELEASE_TAG != ''
+        run: python3 .github/scripts/validate-dc-release.py tag "${RELEASE_TAG}"
 
       - name: Image name and versions
         id: v
-        env:
-          TAG: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
         run: |
           echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-          if [ "$REF_TYPE" = tag ]; then
-            release="${TAG#v}"                       # 1.0.0+pda.2026.08.1
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [ -n "$RELEASE_TAG" ]; then
+            release="${RELEASE_TAG#v}"               # 1.0.0+pda.2026.08.1
             dc="${release%%+*}"                      # 1.0.0
             {
               echo "release=${release}"
@@ -83,15 +89,16 @@ jobs:
           images: ${{ steps.v.outputs.image }}
           flavor: latest=false
           tags: |
-            type=raw,value=${{ steps.v.outputs.docker }},enable=${{ github.ref_type == 'tag' }}
-            type=raw,value=${{ steps.v.outputs.dc }},enable=${{ github.ref_type == 'tag' }}
-            type=raw,value=${{ steps.v.outputs.minor }},enable=${{ github.ref_type == 'tag' }}
-            type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
-            type=raw,value=edge,enable=${{ github.ref == 'refs/heads/master' }}
-            type=sha,format=long
+            type=raw,value=${{ steps.v.outputs.docker }},enable=${{ env.RELEASE_TAG != '' }}
+            type=raw,value=${{ steps.v.outputs.dc }},enable=${{ env.RELEASE_TAG != '' }}
+            type=raw,value=${{ steps.v.outputs.minor }},enable=${{ env.RELEASE_TAG != '' }}
+            type=raw,value=latest,enable=${{ env.RELEASE_TAG != '' }}
+            type=raw,value=edge,enable=${{ env.RELEASE_TAG == '' && github.ref == 'refs/heads/master' }}
+            type=raw,value=sha-${{ steps.v.outputs.sha }}
           labels: |
             org.opencontainers.image.title=PowerDNS-Admin Domain Connect edition
-            org.opencontainers.image.version=${{ steps.v.outputs.release || github.sha }}
+            org.opencontainers.image.version=${{ steps.v.outputs.release || steps.v.outputs.sha }}
+            org.opencontainers.image.revision=${{ steps.v.outputs.sha }}
 
       - name: QEMU
         uses: docker/setup-qemu-action@v4
