@@ -1,7 +1,8 @@
 import gzip
 import json
 import pytest
-from base64 import b64decode
+import re
+from base64 import b64encode, urlsafe_b64decode
 
 from powerdnsadmin.lib.dc_utils import encode_apply_state, decode_apply_state
 
@@ -52,14 +53,15 @@ class TestEncodeApplyState:
         token = encode_apply_state(**_base_kwargs())
         assert isinstance(token, str)
 
-    def test_token_is_valid_base64(self):
+    def test_token_is_unpadded_url_safe_base64(self):
         token = encode_apply_state(**_base_kwargs())
+        assert re.fullmatch(r'[A-Za-z0-9_-]+', token)
         # Should not raise
-        b64decode(token)
+        _token_bytes(token)
 
     def test_token_compresses_with_gzip(self):
         token = encode_apply_state(**_base_kwargs())
-        compressed = b64decode(token)
+        compressed = _token_bytes(token)
         # Should not raise
         raw = gzip.decompress(compressed)
         payload = json.loads(raw)
@@ -155,16 +157,54 @@ class TestDecodeApplyState:
     def test_corrupted_token_raises(self):
         token = encode_apply_state(**_base_kwargs())
         # Flip a few bytes after decoding to corrupt the gzip stream
-        data = bytearray(b64decode(token))
+        data = bytearray(_token_bytes(token))
         data[10] ^= 0xFF
-        from base64 import b64encode
         bad_token = b64encode(bytes(data)).decode("ascii")
         with pytest.raises(Exception):
             decode_apply_state(bad_token)
 
+    def test_truncated_token_raises(self):
+        token = encode_apply_state(**_base_kwargs())
+        with pytest.raises(Exception):
+            decode_apply_state(token[:len(token) // 2])
+
+
+def _token_bytes(token):
+    return urlsafe_b64decode(token + '=' * (-len(token) % 4))
+
+
+def _legacy_token(**overrides):
+    """A token in the standard base64 format of earlier versions."""
+    for _ in range(50):
+        data = _token_bytes(encode_apply_state(**_base_kwargs(**overrides)))
+        legacy = b64encode(data).decode("ascii")
+        if '+' in legacy and '/' in legacy:
+            return legacy
+        overrides = {**overrides, "host": overrides.get("host", "www") + "x"}
+    raise AssertionError("no legacy token with + and / found")
+
+
+class TestLegacyTokens:
+    def test_standard_base64_tokens_still_decode(self):
+        assert decode_apply_state(_legacy_token())["domain"] == "example.com"
+
+    def test_url_decoded_once_still_decodes(self):
+        # %2B -> '+' then read as a space, %2F -> '/', %3D -> '='
+        mangled = _legacy_token().replace('+', ' ')
+        assert decode_apply_state(mangled)["domain"] == "example.com"
+
+    def test_legacy_signed_tokens_still_verify(self, app, monkeypatch):
+        monkeypatch.setitem(app.config, "DC_APPLY_STATE_HMAC_KEY", "00" * 32)
+        assert decode_apply_state(_legacy_token(), True)["host"].startswith("www")
+
+    def test_padded_url_safe_tokens_decode(self):
+        token = encode_apply_state(**_base_kwargs())
+        padded = token + '=' * (-len(token) % 4)
+        assert decode_apply_state(padded)["domain"] == "example.com"
+
 
 def _raw_payload(token):
-    return json.loads(gzip.decompress(b64decode(token)))
+    return json.loads(gzip.decompress(_token_bytes(token)))
 
 
 class TestMetadata:
@@ -182,7 +222,6 @@ class TestMetadata:
         monkeypatch.setitem(app.config, "DC_APPLY_STATE_HMAC_KEY", "00" * 32)
         payload = _raw_payload(encode_apply_state(**_base_kwargs()))
         payload["metadata"]["editor_release"] = "9.9.9+pda.2099.01.1"
-        from base64 import b64encode
         forged = b64encode(gzip.compress(json.dumps(payload).encode())).decode()
         with pytest.raises(ValueError):
             decode_apply_state(forged, True)
@@ -190,6 +229,5 @@ class TestMetadata:
     def test_tokens_without_metadata_still_decode(self):
         payload = _raw_payload(encode_apply_state(**_base_kwargs()))
         del payload["metadata"]
-        from base64 import b64encode
         old = b64encode(gzip.compress(json.dumps(payload).encode())).decode()
         assert "metadata" not in decode_apply_state(old)

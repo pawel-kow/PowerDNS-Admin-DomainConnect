@@ -24,6 +24,11 @@
                     </div>
                 </div>
                 <div class="card-body">
+                    {% if token_error %}
+                        <div class="alert alert-danger" role="alert" id="token_error">
+                            <strong>Error!</strong> This test link is invalid or damaged. The default template is shown instead.
+                        </div>
+                    {% endif %}
                     {% if apply_state_saved_at %}
                         <p class="text-body-secondary small">
                             <i class="fa-regular fa-clock"></i> Saved at: {{ apply_state_saved_at }}

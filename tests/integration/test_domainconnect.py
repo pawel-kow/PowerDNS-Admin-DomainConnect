@@ -180,6 +180,40 @@ def test_free_editor_creates_a_reusable_test_link(app, client,
     assert reencoded['metadata'] == expected
     assert reencoded['testdata'] == {'tests': {}}
 
+    # The token survives the URL being percent-decoded once
+    assert re.fullmatch(r'[A-Za-z0-9_-]+', token)
+    assert 'invalid or damaged' not in reopened.get_data(as_text=True)
+
+
+def test_free_editor_reissues_an_old_test_link_as_url_safe(app, client,
+                                                           template_folder):
+    from base64 import b64encode, urlsafe_b64decode
+    from powerdnsadmin.lib.dc_utils import encode_apply_state
+    with app.app_context():
+        token = encode_apply_state(
+            template=TEMPLATE, zone_records=[], domain='example.com', host='',
+            group_ids=[], params={'ip': ['192.0.2.9']}, ignore_signature=True,
+            multi_aware=True, dc_apply_result=[[], [], []])
+    data = urlsafe_b64decode(token + '=' * (-len(token) % 4))
+    # The standard base64 of earlier versions, percent-decoded once
+    old = b64encode(data).decode('ascii').replace('+', ' ')
+
+    body = client.get(FREE_EDITOR_URL, query_string={'token': old}).get_data(as_text=True)
+    assert 'invalid or damaged' not in body
+    assert 'Saved at:' in body
+    reissued = unescape(re.search(r"_testStateToken = '([^']+)'", body)[1])
+    assert reissued == token
+
+
+def test_free_editor_reports_a_damaged_test_link(client, template_folder):
+    response = client.get(FREE_EDITOR_URL, query_string={'token': 'not a token!'})
+    body = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert 'This test link is invalid or damaged' in body
+
+    plain = client.get(FREE_EDITOR_URL).get_data(as_text=True)
+    assert 'This test link is invalid or damaged' not in plain
+
 
 def test_apply_redirects_to_login_and_back_with_parameters(app, client,
                                                            template_folder):

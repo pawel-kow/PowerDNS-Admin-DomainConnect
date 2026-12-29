@@ -893,6 +893,7 @@ def template_edit(provider_id, service_id):
 def free_template_edit():
     current_app.jinja_env.globals.update(can_access_domain=lambda _: False)
     token = request.args.get('token')
+    token_error = False
     if token:
         try:
             state = decode_apply_state(token, False) # TODO: change it to true eventually
@@ -912,12 +913,13 @@ def free_template_edit():
                                    group_variables=group_variables,
                                    records=transform_records_to_pdns_format(
                                        state["domain"], state["dc_apply_result"][2]),
-                                   apply_state_token=token,
+                                   apply_state_token=normalize_apply_state_token(token),
                                    apply_state_saved_at=state.get("saved_at"),
                                    testdata=state.get("testdata", {}),
                                    free_base_template=True)
         except Exception as e:
             current_app.logger.warning(f"free_template_edit: invalid token: {e}")
+            token_error = True
     testdata = {}
     testdata_param = request.args.get('testdata')
     if testdata_param:
@@ -936,6 +938,7 @@ def free_template_edit():
                            group_values=[],
                            group_variables=group_variables,
                            testdata=testdata,
+                           token_error=token_error,
                            free_base_template=True)
 
 

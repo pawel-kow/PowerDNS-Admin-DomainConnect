@@ -3,7 +3,7 @@ import gzip
 import hmac
 import hashlib
 import traceback
-from base64 import b64encode, b64decode
+from base64 import b64encode, b64decode, urlsafe_b64encode, urlsafe_b64decode
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from flask import (
@@ -381,8 +381,10 @@ def encode_apply_state(template, zone_records, domain, host, group_ids,
     """Encode DomainConnect apply inputs and result into a compact URL-safe token.
 
     The payload is a JSON object signed with HMAC-SHA256 (when
-    DC_APPLY_STATE_HMAC_KEY is set), gzip-compressed and base64-encoded so it
-    can be embedded as a single query-string parameter.
+    DC_APPLY_STATE_HMAC_KEY is set), gzip-compressed and encoded as URL-safe
+    base64 without padding (``-`` and ``_``, RFC 4648 section 5), so it can be
+    embedded as a single query-string parameter that survives a URL being
+    percent-decoded once.
 
     ``metadata`` records the versions of the Domain Connect library and of the
     editor release that wrote the token (see :func:`dc_versions`). It is
@@ -394,7 +396,7 @@ def encode_apply_state(template, zone_records, domain, host, group_ids,
       3. Compute HMAC-SHA256 over the canonical bytes.
       4. Add ``_signature`` (base64 of the digest) to the payload.
       5. Re-serialise the full payload (compact, key order unspecified), compress,
-         and base64-encode.
+         and encode as unpadded URL-safe base64.
     """
     # params may be a Werkzeug ImmutableMultiDict or similar mapping; convert
     # to a plain dict of lists so it round-trips cleanly through JSON.
@@ -425,7 +427,32 @@ def encode_apply_state(template, zone_records, domain, host, group_ids,
 
     raw = json.dumps(payload, separators=(',', ':')).encode('utf-8')
     compressed = gzip.compress(raw)
-    return b64encode(compressed).decode('ascii')
+    return urlsafe_b64encode(compressed).rstrip(b'=').decode('ascii')
+
+
+def _decode_token_bytes(token):
+    """Decode the base64 of a token, URL-safe or standard (older tokens).
+
+    Older tokens used standard base64 (``+``, ``/``, ``=`` padding). When such a
+    link is percent-decoded once before it is opened, ``+`` arrives as a space,
+    so spaces are read back as ``+``. Standard base64 has no ``-`` or ``_``, so
+    both alphabets can be decoded as URL-safe after mapping ``+`` and ``/``.
+    """
+    if not isinstance(token, str):
+        raise ValueError("apply_state token must be a string")
+    text = token.strip().replace(' ', '+').replace('+', '-').replace('/', '_')
+    text = text.rstrip('=')
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', text) or len(text) % 4 == 1:
+        raise ValueError("apply_state token is not valid base64")
+    return urlsafe_b64decode(text + '=' * (-len(text) % 4))
+
+
+def normalize_apply_state_token(token):
+    """Return *token* as unpadded URL-safe base64, the format new tokens use.
+
+    The bytes, and so the signature inside them, are unchanged.
+    """
+    return urlsafe_b64encode(_decode_token_bytes(token)).rstrip(b'=').decode('ascii')
 
 
 def decode_apply_state(token, verification_required=False):
@@ -440,13 +467,14 @@ def decode_apply_state(token, verification_required=False):
     Parameters
     ----------
     token:
-        The base64-encoded token string.
+        The token string: URL-safe base64, or standard base64 as written by
+        earlier versions.
     verification_required:
         When *True*, the ``_signature`` field must be present and valid.
         When *False*, a missing signature is accepted, but a present signature
         that fails verification still raises :class:`ValueError`.
     """
-    compressed = b64decode(token)
+    compressed = _decode_token_bytes(token)
     raw = gzip.decompress(compressed)
     payload = json.loads(raw.decode('utf-8'))
 
