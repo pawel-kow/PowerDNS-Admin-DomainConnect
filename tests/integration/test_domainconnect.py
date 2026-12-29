@@ -169,6 +169,17 @@ def test_free_editor_creates_a_reusable_test_link(app, client,
     assert updated.status_code == 200, updated.data
     assert 'token=' in updated.json['url']
 
+    # Both tokens record what produced them
+    from importlib.metadata import version
+    from powerdnsadmin.lib.dc_utils import decode_apply_state
+    expected = {'domainconnectzone': version('domainconnectzone'),
+                'editor_release': _release_version(app)}
+    with app.app_context():
+        assert decode_apply_state(token, True)['metadata'] == expected
+        reencoded = decode_apply_state(updated.json['token'], True)
+    assert reencoded['metadata'] == expected
+    assert reencoded['testdata'] == {'tests': {}}
+
 
 def test_apply_redirects_to_login_and_back_with_parameters(app, client,
                                                            template_folder):
