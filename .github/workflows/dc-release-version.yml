@@ -1,0 +1,45 @@
+---
+name: Release version
+
+# The release version of the Domain Connect edition is
+# <extension version>+pda.<upstream version> (powerdnsadmin/lib/dc_version.py).
+# Pull requests: the extension version (powerdnsadmin/DC_VERSION) must go up
+# when the upstream version (powerdnsadmin/VERSION) changes. Release tags:
+# the tag must match the files and be greater than every earlier release.
+
+on:
+  pull_request:
+  push:
+    tags:
+      - 'v*'
+  release:
+    types:
+      - published
+
+permissions:
+  contents: read
+
+jobs:
+  release-version:
+    name: Domain Connect release version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # all history and tags: the base branch and the earlier releases
+          fetch-depth: 0
+          ref: ${{ github.event.release.tag_name || '' }}
+          persist-credentials: false
+
+      - name: Check the version change against the base branch
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 .github/scripts/validate-dc-release.py change "origin/${BASE_REF}"
+
+      - name: Check the release tag
+        if: github.event_name != 'pull_request'
+        env:
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: python3 .github/scripts/validate-dc-release.py tag "${TAG}"

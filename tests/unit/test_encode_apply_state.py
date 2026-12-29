@@ -161,3 +161,35 @@ class TestDecodeApplyState:
         bad_token = b64encode(bytes(data)).decode("ascii")
         with pytest.raises(Exception):
             decode_apply_state(bad_token)
+
+
+def _raw_payload(token):
+    return json.loads(gzip.decompress(b64decode(token)))
+
+
+class TestMetadata:
+    def test_token_records_the_library_and_editor_release_versions(self, app):
+        from importlib.metadata import version
+        from powerdnsadmin.lib.dc_version import read_release_version
+
+        payload = _roundtrip(**_base_kwargs())
+        assert payload["metadata"] == {
+            "domainconnectzone": version("domainconnectzone"),
+            "editor_release": read_release_version(app.root_path),
+        }
+
+    def test_metadata_is_covered_by_the_signature(self, app, monkeypatch):
+        monkeypatch.setitem(app.config, "DC_APPLY_STATE_HMAC_KEY", "00" * 32)
+        payload = _raw_payload(encode_apply_state(**_base_kwargs()))
+        payload["metadata"]["editor_release"] = "9.9.9+pda.2099.01.1"
+        from base64 import b64encode
+        forged = b64encode(gzip.compress(json.dumps(payload).encode())).decode()
+        with pytest.raises(ValueError):
+            decode_apply_state(forged, True)
+
+    def test_tokens_without_metadata_still_decode(self):
+        payload = _raw_payload(encode_apply_state(**_base_kwargs()))
+        del payload["metadata"]
+        from base64 import b64encode
+        old = b64encode(gzip.compress(json.dumps(payload).encode())).decode()
+        assert "metadata" not in decode_apply_state(old)

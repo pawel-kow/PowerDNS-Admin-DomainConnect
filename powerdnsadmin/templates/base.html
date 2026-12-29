@@ -43,6 +43,7 @@
         <strong><a href="https://github.com/PowerDNS-Admin/PowerDNS-Admin">PowerDNS-Admin</a></strong> - A PowerDNS web
         interface with advanced features.
         <span class="float-end">Version {{ APP_VERSION }}</span>
+        {% if DC_RELEASE_VERSION %}<span class="float-end me-3">Domain Connect edition {{ DC_RELEASE_VERSION }}</span>{% endif %}
     </footer>
 </div>
 <!-- ./app-wrapper -->

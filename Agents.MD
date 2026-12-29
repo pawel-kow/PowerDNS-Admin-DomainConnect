@@ -6,9 +6,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A fork of PowerDNS-Admin (Flask web UI for PowerDNS) that adds [Domain Connect](https://www.domainconnect.org/) support: a DNS-provider-side template apply flow, plus a template editor/tester. Most fork-specific work happens in `powerdnsadmin/routes/domainconnect.py`, `powerdnsadmin/lib/dc_utils.py`, `powerdnsadmin/templates/dc_*.html` and `base_open.html`. The template engine itself is an external library, `domainconnectzone`, pinned by git tag or commit in `requirements.txt` (Domain-Connect/DomainConnectApplyZone); many commits are just bumps of that tag.
 
-Upstream is merged into the fork (last: release 2026.08.1), so keep edits to upstream files small. Other fork changes in upstream files: the `dc_*` settings, the `js_jsoneditor` bundle, sponsor includes, the sidebar entry, returning to the requested URL after login (`session['next']`), and the Templates clone in `docker/common/Dockerfile.app`.
+Upstream is merged into the fork (last: release 2026.08.1), so keep edits to upstream files small. Other fork changes in upstream files: the `dc_*` settings, the Domain Connect edition version in the `base.html` footer, the repository condition of `release-notes.yml`, the `js_jsoneditor` bundle, sponsor includes, the sidebar entry, returning to the requested URL after login (`session['next']`), and the Templates clone in `docker/common/Dockerfile.app`.
 
 `.plan/` holds working notes of a branch (implementation state, open points), checked in while the work is in progress. Keep them current; remove the folder before merging. The `Plan folder` workflow fails a pull request that is ready for review while the folder has files (draft pull requests are skipped).
+
+## Versioning
+
+Releases of this edition are versioned `<extension version>+pda.<upstream version>`, e.g. `1.0.0+pda.2026.08.1` (valid Semantic Versioning; `powerdnsadmin/lib/dc_version.py`). `powerdnsadmin/DC_VERSION` holds the extension version, `MAJOR.MINOR.PATCH` with semver meaning for the edition (MAJOR: breaking for operators, MINOR: features, PATCH: fixes). `powerdnsadmin/VERSION` stays upstream's version (CalVer); it is build metadata and takes no part in the order of releases. So every new upstream base needs a new extension version: at least a PATCH bump for an upstream update with fixes only, MINOR if upstream adds features, MAJOR if it breaks compatibility. Git tags are `v` plus the release version (`v1.0.0+pda.2026.08.1`).
+
+The `Release version` workflow (`.github/scripts/validate-dc-release.py`) checks pull requests (the extension version must not go down, and must go up when `VERSION` changes) and release tags (the tag matches the files, and its extension version is greater than that of every earlier `v*+pda.*` tag). Upstream's CalVer release workflows (`build-and-publish.yml`, `release-notes.yml`) run only in the upstream repository. The release version is shown in the footers (`DC_RELEASE_VERSION`, a context processor in `routes/domainconnect.py`); `APP_VERSION` stays upstream's version. `dc_versions()` in `lib/dc_utils.py` reads the library and release versions; the online editor's test-link tokens (`encode_apply_state`) carry both as signed `metadata` (`domainconnectzone`, `editor_release`), informational only.
 
 ## Commands
 

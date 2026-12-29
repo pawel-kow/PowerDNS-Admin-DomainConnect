@@ -169,6 +169,17 @@ def test_free_editor_creates_a_reusable_test_link(app, client,
     assert updated.status_code == 200, updated.data
     assert 'token=' in updated.json['url']
 
+    # Both tokens record what produced them
+    from importlib.metadata import version
+    from powerdnsadmin.lib.dc_utils import decode_apply_state
+    expected = {'domainconnectzone': version('domainconnectzone'),
+                'editor_release': _release_version(app)}
+    with app.app_context():
+        assert decode_apply_state(token, True)['metadata'] == expected
+        reencoded = decode_apply_state(updated.json['token'], True)
+    assert reencoded['metadata'] == expected
+    assert reencoded['testdata'] == {'tests': {}}
+
 
 def test_apply_redirects_to_login_and_back_with_parameters(app, client,
                                                            template_folder):
@@ -564,3 +575,27 @@ def test_editor_removal_of_a_template_record_removing_the_template(app, client,
     assert live[(f'www.{ZONE}.', 'A')]['records'] == ['192.0.2.50']
     assert live[(f'{ZONE}.', 'NS')]['records'] == ['ns1.example.org.']
     assert not any(r['dc'] for r in live.values())
+
+
+def _release_version(app):
+    from powerdnsadmin.lib.dc_version import read_release_version
+    return read_release_version(app.root_path)
+
+
+def test_free_editor_footer_shows_the_library_and_editor_versions(app, client,
+                                                                  template_folder):
+    from importlib.metadata import version
+    body = client.get(FREE_EDITOR_URL).get_data(as_text=True)
+    footer = body.split('id="dc-versions"', 1)[1].split('</div>', 1)[0]
+    assert ' '.join(footer.split()).endswith(
+        f'domainconnectzone</a> {version("domainconnectzone")} &middot; '
+        f'Editor release {_release_version(app)}')
+
+
+def test_footer_shows_the_domain_connect_edition_release(app, client, template_folder):
+    login(app, client)
+    body = client.get('/dc/admin/templates').get_data(as_text=True)
+    footer = body.split('<footer class="app-footer">', 1)[1].split('</footer>', 1)[0]
+    assert f'Version {app.config["APP_VERSION"]}' in footer
+    assert f'Domain Connect edition {_release_version(app)}' in footer
+    assert _release_version(app).endswith(f'+pda.{app.config["APP_VERSION"]}')

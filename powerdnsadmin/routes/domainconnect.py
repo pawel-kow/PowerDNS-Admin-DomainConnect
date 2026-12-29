@@ -132,6 +132,21 @@ dc_api_bp = Blueprint('domainconnect', __name__, url_prefix='/dc')
 
 dc_settings_schema = DomainConnectSettingsSchema()
 
+
+@dc_api_bp.context_processor
+def inject_dc_library_version():
+    """Version of the installed Domain Connect library, shown in the footer
+    of the online editor (base_open.html)."""
+    return {'DC_LIBRARY_VERSION': dc_versions()['domainconnectzone']}
+
+
+@dc_api_bp.app_context_processor
+def inject_dc_release_version():
+    """The release version of the Domain Connect edition
+    (``lib/dc_version.py``, e.g. ``1.0.0+pda.2026.08.1``) for every page:
+    footers of base.html and base_open.html. None if it cannot be read."""
+    return {'DC_RELEASE_VERSION': dc_versions()['editor_release']}
+
 redir_template_records = [
    {'type': 'A', 'pointsTo': '127.0.0.1', 'ttl': 600},
    {'type': 'AAAA', 'pointsTo': '::1', 'ttl': 600}

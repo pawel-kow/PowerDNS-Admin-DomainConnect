@@ -5,6 +5,7 @@ import hashlib
 import traceback
 from base64 import b64encode, b64decode
 from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version
 from flask import (
     jsonify, current_app
 )
@@ -17,6 +18,7 @@ from .utils import (
     pretty_domain_name, to_idna
 )
 from .dc_ownership import record_id, build_dc_comment
+from .dc_version import read_release_version
 from domainconnectzone import InvalidData
 from domainconnectzone.txtutil import parse_txt_data
 import json
@@ -328,6 +330,32 @@ def apply_dc_template_to_zone(domain_name, dc_output, provider_id,
         current_app.logger.debug(traceback.format_exc())
         raise
  
+_DC_VERSIONS = {}
+
+
+def dc_versions():
+    """Versions of the Domain Connect parts, read once per process:
+
+    - ``domainconnectzone``: the installed Domain Connect library;
+    - ``editor_release``: the release version of the Domain Connect edition
+      (``lib/dc_version.py``, e.g. ``1.0.0+pda.2026.08.1``).
+
+    A value is None if it cannot be determined.
+    """
+    if not _DC_VERSIONS:
+        try:
+            library = version('domainconnectzone')
+        except PackageNotFoundError:
+            library = None
+        try:
+            release = read_release_version(current_app.root_path)
+        except (RuntimeError, ValueError) as e:
+            current_app.logger.warning(f'Cannot read the Domain Connect release version: {e}')
+            release = None
+        _DC_VERSIONS.update(domainconnectzone=library, editor_release=release)
+    return dict(_DC_VERSIONS)
+
+
 def _canonical_json(obj):
     """Return a canonical JSON byte string: keys sorted recursively, no whitespace."""
     return json.dumps(obj, sort_keys=True, separators=(',', ':')).encode('utf-8')
@@ -356,6 +384,10 @@ def encode_apply_state(template, zone_records, domain, host, group_ids,
     DC_APPLY_STATE_HMAC_KEY is set), gzip-compressed and base64-encoded so it
     can be embedded as a single query-string parameter.
 
+    ``metadata`` records the versions of the Domain Connect library and of the
+    editor release that wrote the token (see :func:`dc_versions`). It is
+    covered by the signature; a re-encoded token gets the current versions.
+
     Signature procedure:
       1. Build the payload dict (without ``_signature``).
       2. Serialise it as canonical JSON (keys sorted, no whitespace).
@@ -383,6 +415,8 @@ def encode_apply_state(template, zone_records, domain, host, group_ids,
         "dc_apply_result": dc_apply_result,
         "saved_at": datetime.now(timezone.utc).isoformat(),
         "testdata": testdata or {},
+        # what produced the token; informational, not read back
+        "metadata": dc_versions(),
     }
 
     sig = _hmac_signature(_canonical_json(payload))
